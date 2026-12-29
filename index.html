@@ -34,6 +34,12 @@ body{background:var(--bg);font-family:'Cairo','Noto Sans Arabic',system-ui,sans-
 .tab svg{width:15px;height:15px;flex:0 0 auto;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .tab.active{background:var(--pri);border-color:var(--pri);color:#fff;box-shadow:0 5px 14px rgba(11,107,203,.28)}
 
+/* شريط معاينة سطر واحد */
+.pvone{padding:10px 12px}
+.pvone-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.pvone-row b{font-size:13.5px;color:#0b5aa8;white-space:nowrap}
+.pvone-row .btn.sm{flex:0 0 auto;font-size:12.5px;padding:8px 10px}
+
 /* scroll */
 .scroll{flex:1 1 auto;overflow-y:auto;padding:6px 14px 0;padding-bottom:calc(150px + env(safe-area-inset-bottom,0px));scrollbar-width:none}
 .scroll::-webkit-scrollbar{display:none}
