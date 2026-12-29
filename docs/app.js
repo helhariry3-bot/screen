@@ -78,7 +78,7 @@ function typeIcon(t) {
   return '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9l5 3-5 3V9z"/></svg>';
 }
 function typeLabel(t) {
-  var m = { video: 'فيديو', audio: 'صوت', doc: 'مستند', images: 'صور', image: 'صور' };
+  var m = { video: 'فيديو', audio: 'صوت', doc: 'PDF', images: 'صور', image: 'صور' };
   return m[t] || '—';
 }
 
@@ -366,7 +366,7 @@ function connectionText() {
 function renderCompose() {
   var isTg = state.view === 'telegram';
   var types = state.types[isTg ? 'telegram' : 'web'];
-  var chips = [['video', 'فيديو'], ['audio', 'صوت'], ['doc', 'مستند'], ['images', 'صور']].map(function (t) {
+  var chips = [['video', 'فيديو'], ['images', 'صور'], ['doc', 'PDF'], ['audio', 'صوت']].map(function (t) {
     var on = types.indexOf(t[0]) >= 0;
     return '<button class="chip' + (on ? ' on' : '') + '" onclick="toggleType(\'' + t[0] + '\')">' + typeIcon(t[0]) + t[1] + '</button>';
   }).join('');
