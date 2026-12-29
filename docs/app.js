@@ -215,6 +215,15 @@ function condText(when) {
   return parts.join(' + ') || 'أي حاجة';
 }
 
+function targetState(d, tgt) {
+  var st = (d && d.targets_status) || {};
+  var k = String(tgt || '');
+  if (!k) return null;
+  var v = st[k];
+  if (!v) return { ok: null, title: '' };
+  return { ok: v.ok === true ? true : (v.ok === false ? false : null), title: v.title || '', reason: v.reason || '' };
+}
+
 function catTarget(d, cat) {
   var cats = (d && d.categories) || {};
   var k = String(cat || '');
@@ -290,11 +299,14 @@ function renderFilters() {
     var tgt = typeof v === 'string' ? v : ((v && v.target) || '');
     var q2 = typeof v === 'object' && v ? (v.quality || '') : '';
     var general = !String(tgt).trim();
-    return '<article class="job">' +
+    var ts = targetState(d, tgt);
+    var unsure = !general && ts && ts.ok === false;
+    return '<article class="job' + (unsure ? ' fail' : '') + '">' +
       '<div class="job-top"><span class="tico"><svg viewBox="0 0 24 24" style="width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:2"><path d="M3 7h18v13H3z"/><path d="M8 7V4h8v3"/></svg></span>' +
         '<div class="job-main"><b>' + esc(k) + '</b></div>' +
-        '<span class="st ' + (general ? 'st-off' : 'st-ok') + '">' + (general ? 'مفيش وجهة' : esc(destName(tgt))) + '</span></div>' +
+        '<span class="st ' + (general ? 'st-off' : (unsure ? 'st-off' : 'st-ok')) + '">' + (general ? 'مفيش وجهة' : esc(destName(tgt))) + '</span></div>' +
       (q2 ? '<div class="meta"><span>الجودة: ' + esc(q2) + '</span></div>' : '') +
+      (unsure ? '<p class="srcline" style="color:#8f2318">⚠️ وجهة غير مؤكدة — ' + esc(ts.reason || 'الحساب مش أدمن فيها') + '</p>' : '') +
       '</article>';
   }).join('');
   var catSection = '<div class="card"><div class="card-h"><label>النوعيات ووجهاتها</label><span class="hint">' + catNames.length + '</span></div>' +
@@ -314,8 +326,9 @@ function renderFilters() {
     ? '<div class="card"><div class="card-h"><label>قواعد الهاشتاج والنوع</label><span class="hint">' + rules.length + '</span></div><div class="steps">' + ruleRows + '</div></div>'
     : '';
 
-  var foot = '<div class="card"><p class="note" style="margin:0">الترتيب: وجهة صريحة من المستخدم ← هاشتاج ← المصدر/النوعية ← قاعدة النوع ← الوجهة الأساسية. ' +
-    'التعديل دلوقتي من ملف <b>filters.json</b> في الريبو.</p></div>';
+  var foot = '<div class="card"><p class="note" style="margin:0">الترتيب: وجهة صريحة من المستخدم ← هاشتاج ← المصدر/النوعية ← قاعدة النوع ← الوجهة الأساسية.</p>' +
+    '<p class="note" style="margin:8px 0 0">⚠️ تعديل أي قاعدة أو نوعية بيأثر على المهام اللي في الطابور — التوجيه بيحصل وقت التشغيل مش وقت الإضافة.</p>' +
+    '<p class="note" style="margin:8px 0 0">التعديل دلوقتي من ملف <b>filters.json</b> في الريبو.</p></div>';
 
   box.innerHTML = head + srcSection + catSection + ruleSection + foot;
 }
