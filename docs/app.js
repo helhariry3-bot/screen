@@ -16,7 +16,11 @@ var DEFAULT_CFG = {
 };
 
 var cfg = loadCfg();
+var DRAFT_LS = 'tgcopy.draft.v1';
+function loadDraft() { try { return JSON.parse(localStorage.getItem(DRAFT_LS) || '{}') || {}; } catch (e) { return {}; } }
+
 var state = {
+  draft: loadDraft(),
   view: 'telegram',
   tab: 'telegram',
   data: null,      // queue document as stored
@@ -382,18 +386,64 @@ function connectionText() {
   return 'الاتصال شغال، والطابور مقروء (' + links().length + ' لينك).';
 }
 
-function renderCompose() {
-  var isTg = state.view === 'telegram';
-  var types = state.types[isTg ? 'telegram' : 'web'];
-  var chips = [['video', 'فيديو'], ['images', 'صور'], ['doc', 'PDF'], ['audio', 'صوت']].map(function (t) {
+
+/* ---------- المسودة: اللينك والوجهة بيفضلوا موجودين مهما اتغيّر النوع أو اتعاد الرسم ---------- */
+function draftKey() { return state.view === 'telegram' ? 'telegram' : 'web'; }
+function curDraft() {
+  var k = draftKey();
+  if (!state.draft[k] || typeof state.draft[k] !== 'object') state.draft[k] = { paste: '', dest: '' };
+  if (typeof state.draft[k].paste !== 'string') state.draft[k].paste = '';
+  if (typeof state.draft[k].dest !== 'string') state.draft[k].dest = '';
+  return state.draft[k];
+}
+function saveDraft() { try { localStorage.setItem(DRAFT_LS, JSON.stringify(state.draft)); } catch (e) { } }
+function clearDraft() { state.draft[draftKey()] = { paste: '', dest: '' }; saveDraft(); }
+function draftLines() { return curDraft().paste.split('\n').map(function (x) { return x.trim(); }).filter(Boolean); }
+
+function onDraft(kind, val) {
+  var d = curDraft();
+  d[kind] = val;
+  saveDraft();
+  if (kind === 'paste') updatePasteCount();
+  renderTypeHint();
+  renderFoot();
+}
+function updatePasteCount() {
+  var el = q('#pasteCount');
+  if (!el) return;
+  var n = draftLines().length;
+  el.textContent = n + (n === 1 ? ' لينك' : ' لينكات');
+}
+function renderTypeHint() {
+  var el = q('#typeHint');
+  if (!el) return;
+  var t = state.types[state.view === 'telegram' ? 'telegram' : 'web'][0];
+  var n = draftLines().length;
+  el.textContent = n ? ('اللينك ده هيتنزل كـ: ' + typeLabel(t)) : 'اختار النوع، واللينك بيفضل زي ما هو';
+}
+function chipHtml(types) {
+  return [['video', 'فيديو'], ['images', 'صور'], ['doc', 'PDF'], ['audio', 'صوت']].map(function (t) {
     var on = types.indexOf(t[0]) >= 0;
     return '<button class="chip' + (on ? ' on' : '') + '" onclick="toggleType(\'' + t[0] + '\')">' + typeIcon(t[0]) + t[1] + '</button>';
   }).join('');
+}
+/* تغيير النوع بيحدّث الشرائح والسطر بس — مش بيعيد بناء الخانة */
+function renderChips() {
+  var row = q('#chipsRow');
+  if (row) row.innerHTML = chipHtml(state.types[state.view === 'telegram' ? 'telegram' : 'web']);
+  renderTypeHint();
+}
+
+function renderCompose() {
+  var isTg = state.view === 'telegram';
+  var types = state.types[isTg ? 'telegram' : 'web'];
+  var chips = chipHtml(types);
+  var d = curDraft();
 
   var dests = destinations();
   var destOpts = dests.map(function (d) { return '<option value="' + esc(d) + '">'; }).join('');
   var destField = '<label class="fld"><span>الوجهة (اختياري، وتقدر تكتب واحدة جديدة)</span>' +
-    '<input id="destInput" dir="auto" list="destList" placeholder="' + (dests.length ? esc(dests[0]) : 'اسم القناة أو المجموعة') + '">' +
+    '<input id="destInput" dir="auto" list="destList" oninput="onDraft(\'dest\', this.value)" value="' + esc(d.dest || '') + '" placeholder="' + (dests.length ? esc(dests[0]) : 'اسم القناة أو المجموعة') + '">' +
     '<datalist id="destList">' + destOpts + '</datalist></label>';
 
   var sourcesHtml;
@@ -431,16 +481,19 @@ function renderCompose() {
   q(target).innerHTML =
     '<div class="card">' +
       '<div class="card-h"><label>الصق اللينكات</label><span class="hint">كل لينك في سطر</span></div>' +
-      '<textarea id="pasteBox" dir="ltr" spellcheck="false" placeholder="https://…"></textarea>' +
+      '<textarea id="pasteBox" dir="ltr" spellcheck="false" oninput="onDraft(\'paste\', this.value)" placeholder="https://…">' + esc(d.paste || '') + '</textarea>' +
       '<div class="paste-foot"><span class="cnt" id="pasteCount">0 لينك</span>' +
         '<button class="mini pri" onclick="pasteFromClipboard()">لزق من الحافظة</button></div>' +
+      '<p class="srcline" id="typeHint" style="margin:6px 0 0"></p>' +
     '</div>' +
     '<div class="card"><div class="card-h"><label>نوع الملفات</label><span class="hint">نوع واحد لكل لينك</span></div>' +
-      '<div class="chips">' + chips + '</div></div>' +
+      '<div class="chips" id="chipsRow">' + chips + '</div></div>' +
     '<div class="card"><div class="card-h"><label>الوجهة</label></div>' + destField + '</div>' +
     sourcesHtml;
 
   renderRun(isTg);
+  updatePasteCount();
+  renderTypeHint();
   var ta = q('#pasteBox');
   ta.addEventListener('input', function () {
     var n = ta.value.split('\n').filter(function (l) { return l.trim(); }).length;
@@ -606,14 +659,18 @@ function toggleType(t) {
   var key = state.view === 'telegram' ? 'telegram' : 'web';
   // one type per link: picking a chip replaces the previous pick
   state.types[key] = [t];
-  renderCompose(); renderFoot();
+  renderChips();   // بحدّث الشرائح والسطر بس — الخانة واللينك بيفضلوا زي ما هم
+  renderFoot();
 }
 
 async function pasteFromClipboard() {
   try {
     var txt = await navigator.clipboard.readText();
-    var ta = q('#pasteBox');
-    if (ta && txt) { ta.value = (ta.value ? ta.value.replace(/\s*$/, '\n') : '') + txt.trim(); ta.dispatchEvent(new Event('input')); }
+    if (!txt) return;
+    var d = curDraft();
+    d.paste = (d.paste ? d.paste.replace(/\s*$/, '\n') : '') + txt.trim();
+    saveDraft();
+    renderCompose();
   } catch (e) { toast('المتصفح مش سامح بالقراءة من الحافظة. الصق بإيدك.'); }
 }
 
@@ -642,14 +699,12 @@ function newId() {
 
 async function addLinks() {
   if (!configured()) { openSetup(); return; }
-  var ta = q('#pasteBox');
-  var lines = (ta ? ta.value : '').split('\n').map(function (x) { return x.trim(); }).filter(Boolean);
+  var lines = draftLines();
   if (!lines.length) { toast('مفيش لينكات في الصندوق'); return; }
   var bad = lines.filter(function (u) { return !/^https?:\/\//i.test(u); });
   if (bad.length) { toast('فيه سطر مش لينك: ' + bad[0].slice(0, 30)); return; }
   var type = state.types[state.view === 'telegram' ? 'telegram' : 'web'][0] || null;
-  var destEl = q('#destInput');
-  var dest = destEl ? destEl.value.trim() : '';
+  var dest = (curDraft().dest || '').trim();
   var addedIds = [], dup = 0;
   busy(true);
   try {
@@ -687,7 +742,7 @@ async function addLinks() {
       doc.updated_at = Math.floor(Date.now() / 1000);
       return doc;
     }, 'queue: add ' + lines.length + ' link(s) from mini app');
-    if (ta) ta.value = '';
+    clearDraft();
     if (dest) rememberDest(dest);
     var dispatched = 0;
     if (addedIds.length && !paused()) {
@@ -1130,8 +1185,7 @@ async function dispatchPreview(item) {
 
 async function startPreview() {
   if (!configured()) { openSetup(); return; }
-  var ta = q('#pasteBox');
-  var lines = (ta ? ta.value : '').split('\n').map(function (x) { return x.trim(); }).filter(Boolean);
+  var lines = draftLines();
   if (!lines.length) { toast('مفيش لينكات في الصندوق'); return; }
   var bad = lines.filter(function (u) { return !/^https?:\/\//i.test(u); });
   if (bad.length) { toast('فيه سطر مش لينك: ' + bad[0].slice(0, 30)); return; }
@@ -1279,8 +1333,7 @@ async function approvePreview() {
   var ready = P.items.filter(function (it) { return it.state === 'done'; });
   if (!ready.length) { toast('مفيش معاينة جاهزة'); return; }
   var type = state.types.web[0] || null;
-  var destEl = q('#destInput');
-  var dest = destEl ? destEl.value.trim() : '';
+  var dest = (curDraft().dest || '').trim();
   busy(true);
   var addedIds = [], dup = 0;
   try {
@@ -1316,6 +1369,7 @@ async function approvePreview() {
       }
     }
     if (dest) rememberDest(dest);
+    clearDraft();
     await load(false);
     stopPreviewTimers();
     state.view = 'queue';
