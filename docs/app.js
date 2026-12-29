@@ -123,10 +123,29 @@ function emptyQueue() {
   return { updated_at: 0, seq: 0, jobs: [] };
 }
 
+/* جيت هاب بيرجّع 404 للاتنين: الملف مش موجود، أو التوكن مش شايف الريبو أصلاً.
+   فلو القراءة رجّعت 404 بنسأل على الريبو نفسه قبل ما نقول "الاتصال شغال". */
+async function repoVisible() {
+  var r, body;
+  try {
+    r = await fetch(cfg.api + '/repos/' + cfg.repo, { headers: ghHeaders(), cache: 'no-store' });
+  } catch (e) {
+    return { ok: false, error: { kind: 'net', text: 'مش قادر أوصل لجيت هاب. اتأكد من النت وجرّب تاني.' } };
+  }
+  if (r.ok) return { ok: true };
+  body = await r.json().catch(function () { return null; });
+  if (r.status === 404) return { ok: false, error: { kind: 'norepo', text: 'التوكن مش شايف الريبو ' + cfg.repo + '. اتأكد إنه من الحساب اللي عليه الريبو، وإنه عامل عليه صلاحية Contents (لو التوكن fine-grained لازم تختار الريبو بالاسم).' } };
+  return { ok: false, error: ghError(r, body) };
+}
+
 async function readQueue() {
   var url = cfg.api + '/repos/' + cfg.repo + '/contents/' + cfg.path.split('/').map(encodeURIComponent).join('/') + '?ref=' + encodeURIComponent(cfg.branch);
   var r = await fetch(url, { headers: ghHeaders(), cache: 'no-store' });
-  if (r.status === 404) { state.sha = null; state.missing = true; return emptyQueue(); }
+  if (r.status === 404) {
+    var repo = await repoVisible();
+    if (!repo.ok) throw repo.error;
+    state.sha = null; state.missing = true; return emptyQueue();
+  }
   var body = await r.json().catch(function () { return null; });
   if (!r.ok) throw ghError(r, body);
   if (!body || !body.content) throw { kind: 'shape', text: 'الملف موجود بس مش مقروء كملف JSON.' };
