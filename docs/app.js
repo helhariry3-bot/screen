@@ -171,6 +171,112 @@ async function readQueue() {
   return normalizeQueue(json);
 }
 
+/* ---------- الفلاتر (filters.json) ---------- */
+var FILTERS_PATH = 'filters.json';
+var FILTERS = { loaded: false, busy: false, data: null, err: null, missing: false };
+
+var DEST_NAMES = {
+  '-1006013300556': 'قناة النشر',
+  '-1005678284638': 'أرشيف النسخ',
+  '-1006087976536': 'طلبات النسخ'
+};
+function destName(t) {
+  var k = String(t || '');
+  return DEST_NAMES[k] || k || '؟';
+}
+
+async function loadFilters(force) {
+  if (!configured()) { FILTERS.loaded = true; FILTERS.data = null; return; }
+  if (FILTERS.busy) return;
+  if (FILTERS.loaded && !force) return;
+  FILTERS.busy = true;
+  try {
+    var url = cfg.api + '/repos/' + cfg.repo + '/contents/' + FILTERS_PATH + '?ref=' + encodeURIComponent(cfg.branch);
+    var r = await fetch(url, { headers: ghHeaders(), cache: 'no-store' });
+    if (r.status === 404) { FILTERS.data = null; FILTERS.missing = true; FILTERS.err = null; }
+    else {
+      var body = await r.json().catch(function () { return null; });
+      if (!r.ok) throw ghError(r, body);
+      FILTERS.data = JSON.parse(b64decode(body.content));
+      FILTERS.missing = false; FILTERS.err = null;
+    }
+  } catch (e) {
+    FILTERS.err = (e && e.text) ? e.text : 'مش قادر أقرا ملف الفلاتر.';
+  }
+  FILTERS.busy = false; FILTERS.loaded = true;
+  if (state.view === 'filters') renderFilters();
+}
+
+function condText(when) {
+  var parts = [];
+  (when && when.tags || []).forEach(function (t) { parts.push('هاشتاج <bdi dir="rtl">#' + esc(t) + '</bdi>'); });
+  if (when && when.source) parts.push('المصدر <bdi dir="ltr">' + esc(when.source) + '</bdi>');
+  if (when && when.type) parts.push('النوع ' + ({ video: 'فيديو', images: 'صور', audio: 'صوت', doc: 'ملف' }[when.type] || when.type));
+  return parts.join(' + ') || 'أي حاجة';
+}
+
+function renderFilters() {
+  var box = q('#filtersBox');
+  if (!box) return;
+  if (!configured()) {
+    box.innerHTML = '<div class="card"><div class="card-h"><label>الفلاتر</label></div>' +
+      '<p class="note" style="margin:0">ظبّط الريبو والتوكن الأول من شاشة الإعداد.</p>' +
+      '<button class="mini pri" style="margin-top:10px" onclick="openSetup()">افتح الإعداد</button></div>';
+    return;
+  }
+  if (!FILTERS.loaded) {
+    box.innerHTML = '<div class="card"><div class="card-h"><label>الفلاتر</label></div>' +
+      '<p class="note" style="margin:0">بقرا ملف الفلاتر…</p></div>';
+    loadFilters();
+    return;
+  }
+  if (FILTERS.err) {
+    box.innerHTML = '<div class="card"><div class="card-h"><label>الفلاتر</label></div>' +
+      '<p class="note" style="margin:0;color:#8f2318">' + esc(FILTERS.err) + '</p>' +
+      '<button class="mini" style="margin-top:10px" onclick="loadFilters(true)">جرّب تاني</button></div>';
+    return;
+  }
+  var d = FILTERS.data || {};
+  var rules = Array.isArray(d.rules) ? d.rules : [];
+  var on = !!d.enabled;
+  var def = destName(d.default_target);
+
+  var head = '<div class="card"><div class="card-h"><label>الفلاتر</label>' +
+    '<span class="st ' + (on ? 'st-ok' : 'st-off') + '">' + (on ? 'شغالة' : 'مقفولة') + '</span></div>' +
+    '<div class="meta"><span>' + (on ? 'القواعد بتتطبّق بالترتيب' : 'مفيش قاعدة شغالة — كل حاجة بتروح الوجهة الأساسية') + '</span></div>' +
+    '<div class="meta" style="margin-top:6px"><i>·</i><span>الوجهة الأساسية: <b>' + esc(def) + '</b></span>' +
+    (FILTERS.missing ? '<i>·</i><span>ملف الفلاتر لسه مش موجود</span>' : '') + '</div>' +
+    '<button class="mini" style="margin-top:10px" onclick="loadFilters(true)">حدّث</button></div>';
+
+  var list;
+  if (!rules.length) {
+    list = '<div class="card"><div class="card-h"><label>القواعد</label><span class="hint">0</span></div>' +
+      '<p class="note" style="margin:0">مفيش قواعد لسه. أي لينك بيروح الوجهة الأساسية.</p></div>';
+  } else {
+    var rows = rules.slice().sort(function (a, b) { return (num(a.priority) || 0) - (num(b.priority) || 0); }).map(function (r) {
+      var cnt = num(r.matched) || 0;
+      return '<article class="job' + (r.enabled === false ? ' fail' : '') + '">' +
+        '<div class="job-top"><span class="tico">' + (r.enabled === false
+          ? '<svg viewBox="0 0 24 24" style="width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round"><path d="M9 5v14M15 5v14"/></svg>'
+          : '<svg viewBox="0 0 24 24" style="width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:2"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>') + '</span>' +
+          '<div class="job-main"><b>' + condText(r.when) + '</b></div>' +
+          '<span class="st ' + (r.enabled === false ? 'st-off' : 'st-ok') + '">' + (r.enabled === false ? 'مقفولة' : 'شغالة') + '</span></div>' +
+        '<div class="meta"><span>→ ' + esc(destName(r.target)) + '</span><i>·</i><span>أولوية ' + esc(String(num(r.priority) || 0)) + '</span>' +
+          '<i>·</i><span>طابق ' + cnt + '</span>' +
+          (r.last_matched_at ? '<i>·</i><span>آخر مرة ' + esc(fmtWhen(r.last_matched_at)) + '</span>' : '') + '</div>' +
+        (r.note ? '<p class="srcline">' + esc(r.note) + '</p>' : '') +
+        '</article>';
+    }).join('');
+    list = '<div class="card"><div class="card-h"><label>القواعد</label><span class="hint">' + rules.length + '</span></div>' +
+      '<div class="steps">' + rows + '</div></div>';
+  }
+
+  var foot = '<div class="card"><p class="note" style="margin:0">الترتيب: هاشتاج ← المصدر ← النوع ← الوجهة الأساسية. ' +
+    'التعديل دلوقتي من ملف <b>filters.json</b> في الريبو؛ شاشة الإضافة والتعديل بعد ما الترتيب يتأكد.</p></div>';
+
+  box.innerHTML = head + list + foot;
+}
+
 function normalizeQueue(json) {
   if (!json || typeof json !== 'object' || Array.isArray(json)) return emptyQueue();
   if (!Array.isArray(json.jobs)) json.jobs = [];
@@ -303,11 +409,12 @@ function render() {
   if (state.view === 'detail') sub = 'من الطابور';
   if (state.view === 'search') sub = 'دوّر بكلمة أو بالصورة، ونزّل على تليجرام';
   if (state.view === 'preview') sub = 'شوف اللي هينزل قبل ما تدخّله الطابور';
+  if (state.view === 'filters') sub = 'شرط ← وجهة';
   if (state.view === 'telegram' || state.view === 'sites') sub = state.view === 'telegram' ? 'الصق اللينك، اختار النوع، دخّل الطابور' : 'أي لينك من بره';
   q('#hdrSub').textContent = sub;
 
   var isSub = (state.view === 'queue' || state.view === 'detail' || state.view === 'setup');
-  var hideFoot = (state.view === 'setup' || state.view === 'search' || state.view === 'preview');
+  var hideFoot = (state.view === 'setup' || state.view === 'search' || state.view === 'preview' || state.view === 'filters');
   if (q('#footBtn')) q('#footBtn').style.display = hideFoot ? 'none' : 'block';
   if (q('#footSub')) q('#footSub').style.display = hideFoot ? 'none' : 'block';
   q('#qbtn').style.display = (isSub || !configured()) ? 'none' : 'flex';
@@ -326,6 +433,7 @@ function render() {
   if (state.view === 'setup') renderSetup();
   if (state.view === 'preview') renderPreview();
   if (state.view === 'search') renderSearch();
+  if (state.view === 'filters') renderFilters();
   renderFoot();
 }
 
@@ -698,7 +806,7 @@ function openSetup() { state.view = 'setup'; render(); }
 function openDetail(id) { state.detailId = id; state.view = 'detail'; render(); }
 function back() {
   if (state.view === 'preview' && state.pvDetail != null) { state.pvDetail = null; render(); return; }
-  if (state.view === 'detail' || state.view === 'queue' || state.view === 'setup' || state.view === 'search') { state.view = (state.view === 'search' ? 'telegram' : state.tab); state.tab = state.view; render(); return; }
+  if (state.view === 'detail' || state.view === 'queue' || state.view === 'setup' || state.view === 'search' || state.view === 'filters') { state.view = (state.view === 'search' ? 'telegram' : state.tab); state.tab = state.view; render(); return; }
   if (window.Telegram && Telegram.WebApp) Telegram.WebApp.close();
 }
 function toggleType(t) {
