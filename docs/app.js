@@ -333,6 +333,103 @@ function renderFilters() {
   box.innerHTML = head + srcSection + catSection + ruleSection + foot;
 }
 
+/* ---------- السجل (ledger.json) ---------- */
+var LEDGER_PATH = 'ledger.json';
+var LEDGER = { loaded: false, busy: false, data: null, err: null, filter: 'all' };
+
+async function loadLedger(force) {
+  if (!configured()) { LEDGER.loaded = true; LEDGER.data = null; return; }
+  if (LEDGER.busy) return;
+  if (LEDGER.loaded && !force) return;
+  LEDGER.busy = true;
+  try {
+    var url = cfg.api + '/repos/' + cfg.repo + '/contents/' + LEDGER_PATH + '?ref=' + encodeURIComponent(cfg.branch);
+    var r = await fetch(url, { headers: ghHeaders(), cache: 'no-store' });
+    if (r.status === 404) { LEDGER.data = { entries: [] }; LEDGER.err = null; }
+    else {
+      var body = await r.json().catch(function () { return null; });
+      if (!r.ok) throw ghError(r, body);
+      LEDGER.data = JSON.parse(b64decode(body.content));
+      LEDGER.err = null;
+    }
+  } catch (e) {
+    LEDGER.err = (e && e.text) ? e.text : 'مش قادر أقرا السجل.';
+  }
+  LEDGER.busy = false; LEDGER.loaded = true;
+  if (state.view === 'ledger') renderLedger();
+}
+
+function ledgerFilter(e) {
+  var removed = !!e.removed_at;
+  if (LEDGER.filter === 'done') return e.state === 'done' && !removed;
+  if (LEDGER.filter === 'failed') return e.state === 'failed';
+  if (LEDGER.filter === 'removed') return e.state === 'done' && removed;
+  return true;
+}
+
+function setLedgerFilter(f) { LEDGER.filter = f; renderLedger(); }
+
+function renderLedger() {
+  var box = q('#ledgerBox');
+  if (!box) return;
+  if (!configured()) {
+    box.innerHTML = '<div class="card"><div class="card-h"><label>السجل</label></div>' +
+      '<p class="note" style="margin:0">ظبّط الريبو والتوكن الأول من شاشة الإعداد.</p>' +
+      '<button class="mini pri" style="margin-top:10px" onclick="openSetup()">افتح الإعداد</button></div>';
+    return;
+  }
+  if (!LEDGER.loaded) {
+    box.innerHTML = '<div class="card"><div class="card-h"><label>السجل</label></div>' +
+      '<p class="note" style="margin:0">بقرا السجل…</p></div>';
+    loadLedger();
+    return;
+  }
+  if (LEDGER.err) {
+    box.innerHTML = '<div class="card"><div class="card-h"><label>السجل</label></div>' +
+      '<p class="note" style="margin:0;color:#8f2318">' + esc(LEDGER.err) + '</p>' +
+      '<button class="mini" style="margin-top:10px" onclick="loadLedger(true)">جرّب تاني</button></div>';
+    return;
+  }
+
+  var all = ((LEDGER.data && LEDGER.data.entries) || []).slice().reverse();
+  var done = all.filter(function (e) { return e.state === 'done' && !e.removed_at; }).length;
+  var failed = all.filter(function (e) { return e.state === 'failed'; }).length;
+  var removed = all.filter(function (e) { return e.state === 'done' && e.removed_at; }).length;
+  var rows = all.filter(ledgerFilter);
+
+  var chips = [['all', 'الكل', all.length], ['done', 'اتنفذ', done],
+               ['failed', 'فشل', failed], ['removed', 'اتنفذ واتشال', removed]]
+    .map(function (c) {
+      return '<button class="mini' + (LEDGER.filter === c[0] ? ' pri' : '') + '" style="margin:0 0 6px 6px" onclick="setLedgerFilter(\'' + c[0] + '\')">' +
+        esc(c[1]) + ' <b>' + c[2] + '</b></button>';
+    }).join('');
+
+  var list = rows.map(function (e) {
+    var st = e.state === 'done' ? (e.removed_at ? 'اتنفذ واتشال' : 'اتنفذ') : (e.state === 'failed' ? 'فشل' : 'مستني');
+    var cls = e.state === 'done' ? (e.removed_at ? 'st-off' : 'st-ok') : (e.state === 'failed' ? 'st-off' : 'st-off');
+    var link = e.post_link ? '<a class="run-link" href="' + esc(e.post_link) + '" target="_blank" rel="noopener">البوست</a>' : '';
+    return '<article class="job' + (e.state === 'failed' ? ' fail' : '') + '">' +
+      '<div class="job-top"><span class="tico"><svg viewBox="0 0 24 24" style="width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:2">' +
+        (e.state === 'failed' ? '<path d="M6 6l12 12M18 6L6 18"/>' : '<path d="M5 12l4 4 10-10"/>') +
+        '</svg></span>' +
+        '<div class="job-main"><b>' + esc(shortUrl(e.url)) + '</b></div>' +
+        '<span class="st ' + cls + '">' + esc(st) + '</span></div>' +
+      '<div class="meta"><span>' + esc(fmtWhen(e.at)) + '</span><i>·</i><span>' + esc(destName(e.target)) + '</span>' +
+        (e.quality ? '<i>·</i><span>' + esc(e.quality) + '</span>' : '') +
+        (e.reacted ? '<i>·</i><span>✓ معلّم</span>' : '') +
+        (link ? '<i>·</i>' + link : '') + '</div>' +
+      (e.detail ? '<p class="srcline">' + esc(e.detail) + '</p>' : '') +
+      '</article>';
+  }).join('');
+
+  box.innerHTML = '<div class="card"><div class="card-h"><label>السجل</label>' +
+    '<button class="mini" onclick="loadLedger(true)">حدّث</button></div>' +
+    '<div style="margin-top:6px">' + chips + '</div></div>' +
+    (rows.length ? '<div class="card"><div class="card-h"><label>اللي اتنشر</label><span class="hint">' + rows.length + '</span></div>' +
+      '<div class="steps">' + list + '</div></div>'
+      : '<div class="card"><p class="note" style="margin:0">مفيش عناصر في الفلتر ده.</p></div>');
+}
+
 function normalizeQueue(json) {
   if (!json || typeof json !== 'object' || Array.isArray(json)) return emptyQueue();
   if (!Array.isArray(json.jobs)) json.jobs = [];
@@ -466,11 +563,12 @@ function render() {
   if (state.view === 'search') sub = 'دوّر بكلمة أو بالصورة، ونزّل على تليجرام';
   if (state.view === 'preview') sub = 'شوف اللي هينزل قبل ما تدخّله الطابور';
   if (state.view === 'filters') sub = 'شرط ← وجهة';
+  if (state.view === 'ledger') sub = 'إيه اللي اتنشر فعلًا';
   if (state.view === 'telegram' || state.view === 'sites') sub = state.view === 'telegram' ? 'الصق اللينك، اختار النوع، دخّل الطابور' : 'أي لينك من بره';
   q('#hdrSub').textContent = sub;
 
   var isSub = (state.view === 'queue' || state.view === 'detail' || state.view === 'setup');
-  var hideFoot = (state.view === 'setup' || state.view === 'search' || state.view === 'preview' || state.view === 'filters');
+  var hideFoot = (state.view === 'setup' || state.view === 'search' || state.view === 'preview' || state.view === 'filters' || state.view === 'ledger');
   if (q('#footBtn')) q('#footBtn').style.display = hideFoot ? 'none' : 'block';
   if (q('#footSub')) q('#footSub').style.display = hideFoot ? 'none' : 'block';
   q('#qbtn').style.display = (isSub || !configured()) ? 'none' : 'flex';
@@ -490,6 +588,7 @@ function render() {
   if (state.view === 'preview') renderPreview();
   if (state.view === 'search') renderSearch();
   if (state.view === 'filters') renderFilters();
+  if (state.view === 'ledger') renderLedger();
   renderFoot();
 }
 
@@ -862,7 +961,7 @@ function openSetup() { state.view = 'setup'; render(); }
 function openDetail(id) { state.detailId = id; state.view = 'detail'; render(); }
 function back() {
   if (state.view === 'preview' && state.pvDetail != null) { state.pvDetail = null; render(); return; }
-  if (state.view === 'detail' || state.view === 'queue' || state.view === 'setup' || state.view === 'search' || state.view === 'filters') { state.view = (state.view === 'search' ? 'telegram' : state.tab); state.tab = state.view; render(); return; }
+  if (state.view === 'detail' || state.view === 'queue' || state.view === 'setup' || state.view === 'search' || state.view === 'filters' || state.view === 'ledger') { state.view = (state.view === 'search' ? 'telegram' : state.tab); state.tab = state.view; render(); return; }
   if (window.Telegram && Telegram.WebApp) Telegram.WebApp.close();
 }
 function toggleType(t) {
