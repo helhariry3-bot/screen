@@ -215,6 +215,19 @@ function condText(when) {
   return parts.join(' + ') || 'أي حاجة';
 }
 
+function catTarget(d, cat) {
+  var cats = (d && d.categories) || {};
+  var k = String(cat || '');
+  for (var name in cats) {
+    if (String(name).trim() === k.trim()) {
+      var v = cats[name];
+      if (typeof v === 'string') return v;
+      return (v && v.target) || '';
+    }
+  }
+  return '';
+}
+
 function renderFilters() {
   var box = q('#filtersBox');
   if (!box) return;
@@ -236,45 +249,75 @@ function renderFilters() {
       '<button class="mini" style="margin-top:10px" onclick="loadFilters(true)">جرّب تاني</button></div>';
     return;
   }
+
   var d = FILTERS.data || {};
-  var rules = Array.isArray(d.rules) ? d.rules : [];
   var on = !!d.enabled;
-  var def = destName(d.default_target);
+  var policy = String(d.unregistered || 'default').toLowerCase();
+  var cats = d.categories && typeof d.categories === 'object' ? d.categories : {};
+  var srcs = d.sources && typeof d.sources === 'object' ? d.sources : {};
+  var rules = Array.isArray(d.rules) ? d.rules : [];
+  var catNames = Object.keys(cats);
+  var srcNames = Object.keys(srcs);
 
   var head = '<div class="card"><div class="card-h"><label>الفلاتر</label>' +
     '<span class="st ' + (on ? 'st-ok' : 'st-off') + '">' + (on ? 'شغالة' : 'مقفولة') + '</span></div>' +
-    '<div class="meta"><span>' + (on ? 'القواعد بتتطبّق بالترتيب' : 'مفيش قاعدة شغالة — كل حاجة بتروح الوجهة الأساسية') + '</span></div>' +
-    '<div class="meta" style="margin-top:6px"><i>·</i><span>الوجهة الأساسية: <b>' + esc(def) + '</b></span>' +
-    (FILTERS.missing ? '<i>·</i><span>ملف الفلاتر لسه مش موجود</span>' : '') + '</div>' +
+    '<div class="meta"><span>' + (on ? 'التوجيه بيشتغل بالترتيب' : 'مفيش توجيه — كل حاجة بتروح الوجهة الأساسية') + '</span></div>' +
+    '<div class="meta" style="margin-top:6px"><i>·</i><span>الوجهة الأساسية: <b>' + esc(destName(d.default_target)) + '</b></span></div>' +
+    '<div class="meta" style="margin-top:6px"><i>·</i><span>المصدر غير المسجل: <b>' +
+      (policy === 'wait' ? 'يستنى وجهة' : 'يروح الافتراضية') + '</b></span></div>' +
     '<button class="mini" style="margin-top:10px" onclick="loadFilters(true)">حدّث</button></div>';
 
-  var list;
-  if (!rules.length) {
-    list = '<div class="card"><div class="card-h"><label>القواعد</label><span class="hint">0</span></div>' +
-      '<p class="note" style="margin:0">مفيش قواعد لسه. أي لينك بيروح الوجهة الأساسية.</p></div>';
-  } else {
-    var rows = rules.slice().sort(function (a, b) { return (num(a.priority) || 0) - (num(b.priority) || 0); }).map(function (r) {
-      var cnt = num(r.matched) || 0;
-      return '<article class="job' + (r.enabled === false ? ' fail' : '') + '">' +
-        '<div class="job-top"><span class="tico">' + (r.enabled === false
-          ? '<svg viewBox="0 0 24 24" style="width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round"><path d="M9 5v14M15 5v14"/></svg>'
-          : '<svg viewBox="0 0 24 24" style="width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:2"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>') + '</span>' +
-          '<div class="job-main"><b>' + condText(r.when) + '</b></div>' +
-          '<span class="st ' + (r.enabled === false ? 'st-off' : 'st-ok') + '">' + (r.enabled === false ? 'مقفولة' : 'شغالة') + '</span></div>' +
-        '<div class="meta"><span>→ ' + esc(destName(r.target)) + '</span><i>·</i><span>أولوية ' + esc(String(num(r.priority) || 0)) + '</span>' +
-          '<i>·</i><span>طابق ' + cnt + '</span>' +
-          (r.last_matched_at ? '<i>·</i><span>آخر مرة ' + esc(fmtWhen(r.last_matched_at)) + '</span>' : '') + '</div>' +
-        (r.note ? '<p class="srcline">' + esc(r.note) + '</p>' : '') +
-        '</article>';
-    }).join('');
-    list = '<div class="card"><div class="card-h"><label>القواعد</label><span class="hint">' + rules.length + '</span></div>' +
-      '<div class="steps">' + rows + '</div></div>';
-  }
+  // قسم ١ — المصادر ونوعياتها
+  var srcRows = srcNames.map(function (k) {
+    var e = srcs[k] || {};
+    var cat = typeof e === 'string' ? e : (e.category || '');
+    var tgt = catTarget(d, cat);
+    var general = !String(cat).trim() || ['عام', 'بدون', 'none', 'general'].indexOf(String(cat).trim()) >= 0;
+    return '<article class="job">' +
+      '<div class="job-top"><span class="tico"><svg viewBox="0 0 24 24" style="width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:2"><circle cx="12" cy="12" r="8"/><path d="M4 12h16"/></svg></span>' +
+        '<div class="job-main"><b><bdi dir="ltr">' + esc(k) + '</bdi></b></div>' +
+        '<span class="st ' + (general || !tgt ? 'st-off' : 'st-ok') + '">' + esc(cat || 'بدون نوعية') + '</span></div>' +
+      '<div class="meta"><span>→ ' + (general ? 'مفيش نقل تلقائي' : esc(destName(tgt))) + '</span></div>' +
+      '</article>';
+  }).join('');
+  var srcSection = '<div class="card"><div class="card-h"><label>المصادر ونوعياتها</label><span class="hint">' + srcNames.length + '</span></div>' +
+    (srcNames.length ? '<div class="steps">' + srcRows + '</div>'
+      : '<p class="note" style="margin:0">مفيش مصادر متسجلة. أي مصدر جديد بيروح الوجهة الأساسية.</p>') + '</div>';
 
-  var foot = '<div class="card"><p class="note" style="margin:0">الترتيب: هاشتاج ← المصدر ← النوع ← الوجهة الأساسية. ' +
-    'التعديل دلوقتي من ملف <b>filters.json</b> في الريبو؛ شاشة الإضافة والتعديل بعد ما الترتيب يتأكد.</p></div>';
+  // قسم ٢ — النوعيات ووجهاتها
+  var catRows = catNames.map(function (k) {
+    var v = cats[k];
+    var tgt = typeof v === 'string' ? v : ((v && v.target) || '');
+    var q2 = typeof v === 'object' && v ? (v.quality || '') : '';
+    var general = !String(tgt).trim();
+    return '<article class="job">' +
+      '<div class="job-top"><span class="tico"><svg viewBox="0 0 24 24" style="width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:2"><path d="M3 7h18v13H3z"/><path d="M8 7V4h8v3"/></svg></span>' +
+        '<div class="job-main"><b>' + esc(k) + '</b></div>' +
+        '<span class="st ' + (general ? 'st-off' : 'st-ok') + '">' + (general ? 'مفيش وجهة' : esc(destName(tgt))) + '</span></div>' +
+      (q2 ? '<div class="meta"><span>الجودة: ' + esc(q2) + '</span></div>' : '') +
+      '</article>';
+  }).join('');
+  var catSection = '<div class="card"><div class="card-h"><label>النوعيات ووجهاتها</label><span class="hint">' + catNames.length + '</span></div>' +
+    (catNames.length ? '<div class="steps">' + catRows + '</div>'
+      : '<p class="note" style="margin:0">مفيش نوعيات لسه.</p>') + '</div>';
 
-  box.innerHTML = head + list + foot;
+  // قسم ٣ — قواعد الهاشتاج/النوع
+  var ruleRows = rules.slice().sort(function (a, b) { return (num(a.priority) || 0) - (num(b.priority) || 0); }).map(function (r) {
+    return '<article class="job' + (r.enabled === false ? ' fail' : '') + '">' +
+      '<div class="job-top"><span class="tico"><svg viewBox="0 0 24 24" style="width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:2"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg></span>' +
+        '<div class="job-main"><b>' + condText(r.when) + '</b></div>' +
+        '<span class="st ' + (r.enabled === false ? 'st-off' : 'st-ok') + '">' + (r.enabled === false ? 'مقفولة' : 'شغالة') + '</span></div>' +
+      '<div class="meta"><span>→ ' + esc(destName(r.target)) + '</span><i>·</i><span>أولوية ' + esc(String(num(r.priority) || 0)) + '</span>' +
+        '<i>·</i><span>طابق ' + (num(r.matched) || 0) + '</span></div></article>';
+  }).join('');
+  var ruleSection = rules.length
+    ? '<div class="card"><div class="card-h"><label>قواعد الهاشتاج والنوع</label><span class="hint">' + rules.length + '</span></div><div class="steps">' + ruleRows + '</div></div>'
+    : '';
+
+  var foot = '<div class="card"><p class="note" style="margin:0">الترتيب: وجهة صريحة من المستخدم ← هاشتاج ← المصدر/النوعية ← قاعدة النوع ← الوجهة الأساسية. ' +
+    'التعديل دلوقتي من ملف <b>filters.json</b> في الريبو.</p></div>';
+
+  box.innerHTML = head + srcSection + catSection + ruleSection + foot;
 }
 
 function normalizeQueue(json) {
