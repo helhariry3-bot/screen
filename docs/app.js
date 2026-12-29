@@ -29,7 +29,8 @@ var state = {
   loading: false,
   error: null,     // {kind, text}
   detailId: null,
-  types: { telegram: ['video'], web: [] }
+  types: { telegram: ['video'], web: [] },
+  pvDetail: null      // فهرس لينك في شاشة «تفاصيل» جوه المعاينة (null = قايمة المعاينة)
 };
 
 function loadCfg() {
@@ -286,7 +287,7 @@ function destinationName(l) {
 
 /* ---------- rendering ---------- */
 function render() {
-  q('#hdrTitle').textContent = state.view === 'queue' ? 'الطابور' : (state.view === 'detail' ? 'تفاصيل اللينك' : (state.view === 'setup' ? 'الإعداد' : (state.view === 'search' ? 'بحث صور' : (state.view === 'preview' ? 'معاينة' : 'روابط'))));
+  q('#hdrTitle').textContent = state.view === 'queue' ? 'الطابور' : (state.view === 'detail' ? 'تفاصيل اللينك' : (state.view === 'setup' ? 'الإعداد' : (state.view === 'search' ? 'بحث صور' : (state.view === 'preview' ? (state.pvDetail != null ? 'تفاصيل' : 'معاينة') : 'روابط'))));
   var sub = '';
   if (state.view === 'queue') {
     var rs = runState();
@@ -672,6 +673,7 @@ function openQueue() { state.view = 'queue'; render(); }
 function openSetup() { state.view = 'setup'; render(); }
 function openDetail(id) { state.detailId = id; state.view = 'detail'; render(); }
 function back() {
+  if (state.view === 'preview' && state.pvDetail != null) { state.pvDetail = null; render(); return; }
   if (state.view === 'detail' || state.view === 'queue' || state.view === 'setup' || state.view === 'search') { state.view = (state.view === 'search' ? 'telegram' : state.tab); state.tab = state.view; render(); return; }
   if (window.Telegram && Telegram.WebApp) Telegram.WebApp.close();
 }
@@ -1179,11 +1181,11 @@ async function readPreviewFile() {
   var body = await r.json().catch(function () { return null; });
   if (!r.ok) throw ghError(r, body);
   if (!body || !body.content) return { items: [] };
-  var txt = atob(body.content.replace(/\s/g, ''));
+  var txt = b64decode(body.content);   // UTF-8: atob لوحده بيخرّب العربي
   try { return JSON.parse(txt); } catch (e) { return { items: [] }; }
 }
 
-async function dispatchPreview(item) {
+async function dispatchPreview(item, scan) {
   var r = await fetch(cfg.api + '/repos/' + cfg.repo + '/dispatches', {
     method: 'POST',
     headers: Object.assign({ 'Content-Type': 'application/json' }, ghHeaders()),
@@ -1194,6 +1196,7 @@ async function dispatchPreview(item) {
         url: item.url,
         source: sourceOf(item.url),          // telegram | web
         needs_session: /(^|\.)t\.me$|(^|\.)telegram\.me$/i.test(hostOf(item.url)), // القنوات المحمية بتتقرا بجلسة تليجرام
+        scan: (scan || item.scan || 'partial'),   // partial = آخر ٢٠٠ رسالة (سريع) · all = عدّ القناة كلها
         requested_at: new Date().toISOString()
       }
     })
@@ -1238,38 +1241,122 @@ async function runWorkerPreviews() {
 }
 
 async function runActionsPreviews() {
-  // 1) اطلب معاينة لكل لينك
+  // 1) اطلب معاينة لكل لينك (سريعة: آخر ٢٠٠ رسالة)
   for (var i = 0; i < P.items.length; i++) {
-    try { await dispatchPreview(P.items[i]); P.items[i].state = 'queued'; }
+    P.items[i].t0 = Date.now();
+    try { await dispatchPreview(P.items[i], 'partial'); P.items[i].state = 'queued'; }
     catch (e) { P.items[i].state = 'failed'; P.items[i].error = (e && e.text) || 'الطلب مشتغلش'; }
   }
   render();
+  startPoll();
+}
 
-  // 2) poll على preview.json
-  var deadline = Date.now() + 150000;
-  P.timer = setInterval(async function () {
-    if (Date.now() > deadline) {
-      stopPreviewTimers();
-      P.items.forEach(function (it) { if (it.state !== 'done') { it.state = 'failed'; it.error = it.error || 'المعاينة خدت وقت أطول من المتوقع'; } });
-      P.busy = false; P.done = true; render(); return;
+/* مهلة العدّ: المعاينة العادية دقيقتين ونص، والعدّ الكامل ١٠ دقايق. */
+var PV_LIMIT_MS = 150000, PV_FULL_MS = 600000;
+function pvDeadline(it) { return (it.t0 || P.t0 || Date.now()) + (it.scan === 'all' ? PV_FULL_MS : PV_LIMIT_MS); }
+
+function stopPoll() { if (P.timer) { clearInterval(P.timer); P.timer = null; } }
+
+function startPoll() {
+  stopPoll();
+  P.timer = setInterval(pollPreviews, 3000);
+}
+
+async function pollPreviews() {
+  // 1) مهلة لكل لينك على حدة
+  var changed = false;
+  P.items.forEach(function (it) {
+    if (it.state === 'done' || it.state === 'failed') return;
+    if (Date.now() > pvDeadline(it)) {
+      it.state = 'failed';
+      it.error = it.error || (it.scan === 'all' ? 'العدّ الكامل خد وقت أطول من المتوقع — جرّب تاني' : 'المعاينة خدت وقت أطول من المتوقع');
+      changed = true;
     }
-    var doc;
-    try { doc = await readPreviewFile(); } catch (e) { P.err = e.text || 'مش قادر أقرأ ملف المعاينة'; render(); return; }
-    var items = (doc && doc.items) || [];
-    var changed = false;
-    P.items.forEach(function (it) {
-      if (it.state === 'done' || it.state === 'failed') return;
-      var hit = items.filter(function (x) { return x.request_id === it.id; })[0] ||
-        items.filter(function (x) { return x.url === it.url; }).sort(function (a, b) { return (b.seq || 0) - (a.seq || 0); })[0];
-      if (!hit) return;
-      if (hit.state === 'done') { it.data = hit; it.state = 'done'; changed = true; }
-      else if (hit.state === 'failed') { it.state = 'failed'; it.error = hit.error || 'المعاينة فشلت'; changed = true; }
-      else if (hit.state === 'running' && it.state !== 'running') { it.state = 'running'; changed = true; }
-    });
-    if (changed) render();
-    var allDone = P.items.every(function (it) { return it.state === 'done' || it.state === 'failed'; });
-    if (allDone) { stopPreviewTimers(); P.busy = false; P.done = true; render(); }
-  }, 3000);
+  });
+
+  // 2) اقرا preview.json
+  var doc;
+  try { doc = await readPreviewFile(); }
+  catch (e) { P.err = e.text || 'مش قادر أقرأ ملف المعاينة'; render(); return; }
+
+  var items = (doc && doc.items) || [];
+  P.items.forEach(function (it) {
+    if (it.state === 'done' || it.state === 'failed') return;
+    var hit = items.filter(function (x) { return x.request_id === it.id; })[0] ||
+      items.filter(function (x) { return x.url === it.url && (it.scan === 'all' ? x.scan === 'all' : x.scan !== 'all'); })
+        .sort(function (a, b) { return (b.seq || 0) - (a.seq || 0); })[0];
+    if (!hit) return;
+    if (hit.state === 'done') { it.data = hit; it.state = 'done'; changed = true; }
+    else if (hit.state === 'failed') { it.state = 'failed'; it.error = hit.error || 'المعاينة فشلت'; changed = true; }
+    else {
+      if (it.state !== 'running') { it.state = 'running'; changed = true; }
+      var sc = num(hit.scanned);
+      if (sc != null && sc !== it.scanned) { it.scanned = sc; changed = true; }
+      var ra = num(hit.retry_after);
+      if (ra != null && ra > 0) { it.retryUntil = Date.now() + ra * 1000; changed = true; }
+      var prev = it.data;                       // الأرقام التقريبية القديمة تفضل معروضة وهي بيعد
+      if (prev && !it.prevCounts) it.prevCounts = (prev.counts || null);
+    }
+  });
+  if (changed) render();
+  var allDone = P.items.every(function (it) { return it.state === 'done' || it.state === 'failed'; });
+  if (allDone) { stopPoll(); P.busy = false; P.done = true; render(); }
+}
+
+/* الرقم تقريبي؟ (note من السيرفر بيقول آخر ٢٠٠، أو فلاج صريح) */
+function pvApproximate(it) {
+  var d = it.data || {};
+  if (it.scan === 'all' || d.scan === 'all') return false;
+  if (d.approximate === true || d.partial === true || d.limited === true) return true;
+  var n = String(d.note || '');
+  return /(آخر\s*٢٠٠|آخر\s*200|last\s*200|أول\s*٢٠٠)/i.test(n);
+}
+
+function pvWaitLeft(it) {
+  if (it.retryUntil && it.retryUntil > Date.now()) return Math.ceil((it.retryUntil - Date.now()) / 1000);
+  return 0;
+}
+
+function pvElapsedFor(it) { return Math.max(0, Math.round((Date.now() - (it.t0 || P.t0 || Date.now())) / 1000)); }
+
+function pvScanLine(it) {
+  if (!it) return '';
+  var secs = pvElapsedFor(it);
+  if (it.state === 'running' || it.state === 'queued') {
+    if (it.scan === 'all') {
+      var wait = pvWaitLeft(it);
+      if (wait > 0) return (sourceOf(it.url) === 'telegram' ? 'تليجرام' : 'المصدر') + ' حظر مؤقت · فاضل ' + wait + ' ثانية وبيكمّل لوحده';
+      return 'بيعد كل القناة… ' + secs + ' ثانية' + (num(it.scanned) != null ? ' · عدّ ' + num(it.scanned) + ' رسالة لحد دلوقتي' : '');
+    }
+    return 'بيحضر… ' + secs + ' ثانية';
+  }
+  if (it.state === 'done' && it.scan === 'all') return 'العدّ الكامل خلص في ' + secs + ' ثانية';
+  return '';
+}
+
+/* «عدّ الكل»: نفس اللينك بمسح كامل، مهلة أطول، والأرقام التقريبية تفضل ظاهرة */
+async function countAll(idx) {
+  var it = P.items[idx];
+  if (!it || it.state === 'running') return;
+  it.prevCounts = (it.data && it.data.counts) || it.prevCounts || null;
+  it.scan = 'all'; it.state = 'queued'; it.error = null; it.scanned = null; it.retryUntil = 0;
+  it.id = previewRequestId(); it.t0 = Date.now();
+  P.busy = true; P.done = false; P.err = null;
+  render();
+
+  if (P.mode === 'worker') {
+    try {
+      var r = await fetch(pvCfg().worker + '/preview?url=' + encodeURIComponent(it.url) + '&scan=all', { cache: 'no-store' });
+      var j = await r.json();
+      if (!r.ok || j.error) throw { text: (j && j.message) || (j && j.error) || ('رد ' + r.status) };
+      it.data = j; it.state = 'done';
+    } catch (e) { it.state = 'failed'; it.error = (e && e.text) || 'العدّ فشل'; }
+    P.busy = false; P.done = true; render();
+    return;
+  }
+
+  try { await dispatchPreview(it, 'all'); it.state = 'running'; render(); startPoll(); }
+  catch (e) { it.state = 'failed'; it.error = (e && e.text) || 'الطلب مشتغلش'; P.busy = false; P.done = true; render(); }
 }
 
 function pvElapsed() {
@@ -1286,13 +1373,68 @@ function pvCounts(d) {
 
 function renderPreviewStatus() {
   var el = q('#pvClock');
-  if (!el) return;
-  el.textContent = P.busy ? ('بيحضر… ' + pvElapsed() + ' ثانية') : (P.done ? ('خلص في ' + pvElapsed() + ' ثانية') : '');
+  if (el) el.textContent = P.busy ? ('بيحضر… ' + pvElapsed() + ' ثانية') : (P.done ? ('خلص في ' + pvElapsed() + ' ثانية') : '');
+  P.items.forEach(function (it, idx) {
+    var s2 = q('#pvScan' + idx);
+    if (s2) s2.textContent = pvScanLine(it);
+  });
+  if (state.pvDetail != null) {
+    var sd = q('#pvScanDetail'), dit = P.items[state.pvDetail];
+    if (sd && dit) sd.textContent = pvScanLine(dit);
+  }
+}
+
+function openPvDetail(idx) { state.pvDetail = idx; render(); }
+function closePvDetail() { state.pvDetail = null; render(); }
+
+/* شاشة «تفاصيل»: كل اللي عندنا عن المصدر + «عدّ الكل» بالتقدّم. مفيش عدّ تلقائي. */
+function renderPvDetail(box) {
+  var idx = state.pvDetail;
+  var it = P.items[idx];
+  if (!it) { state.pvDetail = null; renderPreview(); return; }
+  var d = it.data || {};
+  var scanning = it.state === 'running' || it.state === 'queued';
+  var counts = scanning ? (it.prevCounts || d.counts || null) : (d.counts || it.prevCounts || null);
+  var cells = pvCounts({ counts: counts }).map(function (c) {
+    return '<span class="ct">' + c[0] + ' ' + (num(c[1]) == null ? '—' : num(c[1])) + '</span>';
+  }).join('');
+  var via = d.via || d.source_path;
+  var rows = [
+    ['الرابط', esc(it.url)],
+    ['المصدر', sourceOf(it.url) === 'telegram' ? 'تليجرام' : 'موقع'],
+    ['القراءة', via === 'session' ? 'بجلسة تليجرام' : via === 'http' ? 'قراءة عادية' : '—'],
+    ['العنوان', d.title ? esc(d.title) : '—'],
+    ['الطلب', d.requested_at ? fmtWhen(d.requested_at) : '—'],
+    ['العدّ', it.scan === 'all' ? (scanning ? 'شغال دلوقتي' : 'كامل') : 'سريع (آخر ٢٠٠)'],
+    ['الرسايل الممسوحة', num(it.scanned) != null ? String(num(it.scanned)) : '—']
+  ].map(function (r) {
+    var rtl = /[\u0600-\u06FF]/.test(r[1]);
+    return '<div class="kv"><span>' + r[0] + '</span><b' + (rtl ? ' dir="rtl"' : '') + '>' + r[1] + '</b></div>';
+  }).join('');
+
+  var acts = scanning
+    ? '<p class="note" style="margin:8px 0 0">العدّ الكامل شغال. ممكن تسيبه يكمل، أو ترجع للمعاينة.</p>'
+    : '<div class="sheet-acts" style="margin-top:10px"><button class="btn" onclick="countAll(' + idx + ')">' +
+      (it.scan === 'all' ? 'إعادة العدّ' : 'عدّ الكل') + '</button>' +
+      '<button class="btn ghost" onclick="closePvDetail()">رجوع</button></div>';
+
+  box.innerHTML =
+    '<div class="card">' +
+      '<div class="card-h"><label>تفاصيل المصدر</label><span class="hint">' + (it.scan === 'all' ? 'عدّ كامل' : 'سريع') + '</span></div>' +
+      '<p class="srcline" id="pvScanDetail">' + esc(pvScanLine(it)) + '</p>' +
+      '<div class="cnts" style="margin:8px 0">' + cells + '</div>' +
+      (it.error ? '<p class="err">السبب: ' + esc(it.error) + '</p>' : '') +
+      (d.note ? '<p class="note" style="margin:8px 0 0">' + esc(d.note) + '</p>' : '') +
+      acts +
+    '</div>' +
+    '<div class="card"><div class="card-h"><label>بيانات</label></div>' + rows + '</div>' +
+    '<div class="sheet-acts" style="margin-top:10px"><button class="btn ghost" onclick="closePvDetail()">رجوع للمعاينة</button></div>';
 }
 
 function renderPreview() {
   var box = q('#previewBox');
   if (!box) return;
+  if (state.pvDetail != null) { renderPvDetail(box); return; }
   var head = '<div class="card">' +
     '<div class="card-h"><label>معاينة قبل التنزيل</label><span class="hint">' + (P.mode === 'worker' ? 'فورية (Worker)' : 'عبر GitHub Actions') + '</span></div>' +
     '<p class="srcline" id="pvClock">' + (P.busy ? ('بيحضر… ' + pvElapsed() + ' ثانية') : (P.done ? ('خلص في ' + pvElapsed() + ' ثانية') : '')) + '</p>' +
@@ -1303,7 +1445,11 @@ function renderPreview() {
   var rows = P.items.map(function (it, idx) {
     var d = it.data || {};
     var via = (it.data && (it.data.via || it.data.source_path)) || null;
-    var stateTxt = it.state === 'done' ? ('جاهزة' + (via === 'session' ? ' · بجلسة تليجرام' : (via === 'http' ? ' · قراءة عادية' : ''))) : it.state === 'failed' ? 'فشلت' : it.state === 'running' ? 'بيحضر' : 'في الانتظار';
+    var stateTxt = it.state === 'done'
+      ? ('جاهزة' + (via === 'session' ? ' · بجلسة تليجرام' : (via === 'http' ? ' · قراءة عادية' : '')) + (it.scan === 'all' ? ' · عدّ كامل' : ''))
+      : it.state === 'failed' ? 'فشلت'
+      : it.state === 'running' ? (it.scan === 'all' ? 'بيعد' : 'بيحضر')
+      : (it.scan === 'all' ? 'بيعد' : 'في الانتظار');
     var cls = it.state === 'done' ? 'up' : it.state === 'failed' ? 'fail' : 'wait';
     var counts = it.state === 'done' ? pvCounts(d).map(function (c) {
       return '<span class="ct">' + c[0] + ' ' + (num(c[1]) == null ? '—' : num(c[1])) + '</span>';
@@ -1323,17 +1469,26 @@ function renderPreview() {
       '<div class="job-top"><span class="tico">' + typeIcon(idx === 0 ? state.types.web[0] : state.types.web[0]) + '</span>' +
         '<div class="job-main"><b>' + esc(shortUrl(it.url)) + '</b><span class="url">' + esc(it.url) + '</span></div>' +
         '<span class="st ' + cls + '">' + stateTxt + '</span></div>' +
+      '<p class="srcline" id="pvScan' + idx + '">' + esc(pvScanLine(it)) + '</p>' +
+      (it.state !== 'done' && it.prevCounts
+        ? '<div class="cnts" style="margin:4px 0;opacity:.55">' + pvCounts({ counts: it.prevCounts }).map(function (c) {
+            return '<span class="ct">' + c[0] + ' ' + (num(c[1]) == null ? '—' : num(c[1])) + '</span>';
+          }).join('') + '</div><p class="note" style="margin:0 0 6px">الأرقام دي تقريبية (آخر ٢٠٠) — العدّ الكامل شغال</p>'
+        : '') +
       (it.state === 'done'
         ? (d.title ? '<p class="note" style="margin:2px 0 8px">' + esc(d.title) + '</p>' : '') +
           '<div class="cnts" style="margin:6px 0">' + counts + '</div>' +
+          (pvApproximate(it) || it.scan === 'all'
+            ? '<div class="sheet-acts" style="margin:6px 0 10px"><button class="btn ghost" onclick="openPvDetail(' + idx + ')">تفاصيل</button></div>'
+            : '') +
           vids +
           (thumbs ? '<div class="imgrid">' + thumbs + '</div>' : '<p class="srcline">مفيش صور مصغّرة في الصفحة دي.</p>') +
-          (d.note ? '<p class="note" style="margin:8px 0 0">' + esc(d.note) + '</p>' : '')
-        : (it.error ? '<p class="err">السبب: ' + esc(it.error) + '</p>' : '<p class="srcline">مستني رد السيرفر…</p>')) +
+          (pvApproximate(it) ? '<p class="note" style="margin:8px 0 0">الرقم ده من آخر ٢٠٠ رسالة. «تفاصيل» فيها العدّ الكامل وتوزيع الأنواع.</p>' : (d.note ? '<p class="note" style="margin:8px 0 0">' + esc(d.note) + '</p>' : ''))
+        : (it.error ? '<p class="err">السبب: ' + esc(it.error) + '</p>' : (it.scan === 'all' && it.prevCounts ? '' : '<p class="srcline">مستني رد السيرفر…</p>'))) +
     '</div>';
   }).join('');
 
-  var anyDone = P.items.some(function (it) { return it.state === 'done'; });
+  var anyDone = P.items.some(function (it) { return it.state === 'done' || (it.scan === 'all' && it.prevCounts); });
   var acts = '<div class="sheet-acts" style="margin-top:10px">' +
     (anyDone ? '<button class="btn" onclick="approvePreview()">دخّل الطابور</button>' : '') +
     '<button class="btn ghost" onclick="cancelPreview()">إلغاء</button></div>' +
@@ -1351,7 +1506,8 @@ function pvPick(idx, i) {
 }
 
 async function approvePreview() {
-  var ready = P.items.filter(function (it) { return it.state === 'done'; });
+  // لينك بيعدّ كل حاجة لسه مسموح يدخل الطابور بأرقامه التقريبية لو حب
+  var ready = P.items.filter(function (it) { return it.state === 'done' || (it.scan === 'all' && it.prevCounts); });
   if (!ready.length) { toast('مفيش معاينة جاهزة'); return; }
   var type = state.types[draftKey()][0] || null;
   var dest = (curDraft().dest || '').trim();
