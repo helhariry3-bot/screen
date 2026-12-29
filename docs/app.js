@@ -242,7 +242,14 @@ function toUI(j) {
     items_skipped: d.items_skipped,
     resume_item: d.resume_item,
     run_url: j.run_url || null,
-    items: Array.isArray(d.items) ? d.items : null
+    items: Array.isArray(d.items) ? d.items : null,
+    // أوقات الخطوات (السيرفر بيكتبها في ملف الطابور؛ المش متسجل بيفضل null)
+    dispatched_at: j.dispatched_at || d.dispatched_at || null,
+    started_at: j.started_at || d.started_at || null,
+    fetch_started_at: j.fetch_started_at || d.fetch_started_at || null,
+    fetch_finished_at: j.fetch_finished_at || d.fetch_finished_at || null,
+    finished_at: j.finished_at || d.finished_at || null,
+    step: j.step || d.step || null
   };
 }
 function jobs() { return (state.data && state.data.jobs) || []; }
@@ -653,6 +660,7 @@ function renderDetail() {
       '<div class="s3 s"><b>' + (c.skipped == null ? '—' : c.skipped) + '</b><span>اتخطى</span></div>' +
       '<div class="s3 f"><b>' + (c.remaining == null ? '—' : c.remaining) + '</b><span>فاضل</span></div>' +
     '</div>' +
+    jobTimeline(l) +
     '<div class="card"><div class="resume-line" style="margin:0;font-size:12px">' +
       (num(l.resume_item) != null ? 'هيكمّل من عنصر <b>' + num(l.resume_item) + '</b>' : 'نقطة الاستئناف ' + UNKNOWN) +
       '</div><p class="note">العدّاد ونقطة الاستئناف بيتكتبوا من المنفّذ في ملف الطابور. الصفحة بتعرضهم زي ما هما.</p></div>' +
@@ -660,6 +668,22 @@ function renderDetail() {
       (items ? '<ul class="items">' + itemRows + '</ul>' : '<p class="note" style="margin:0">المنفّذ مش بيسجّل عناصر لكل لينك لحد دلوقتي، فمفيش قايمة هنا.</p>') +
     '</div>' +
     (l.error ? '<div class="card"><div class="card-h"><label>آخر خطأ</label></div><p class="note" style="margin:0;color:#8f2318">' + esc(l.error) + (l.error_class ? ' (' + esc(l.error_class) + ')' : '') + '</p></div>' : '');
+}
+
+/* سطر زمني للينك في الطابور — أوقات من ملف الطابور، والمش متسجل بيظهر «—» */
+function jobTimeline(l) {
+  var defs = [['dispatched_at', 'اتبعت'], ['started_at', 'بدأ'], ['fetch_finished_at', 'نزل'], ['finished_at', 'اترفع']];
+  var any = defs.some(function (x) { return l[x[0]]; });
+  var rows = defs.map(function (x) {
+    var at = l[x[0]];
+    return '<div class="step ' + (at ? 'done' : 'wait') + '"><span class="sdot"></span><b>' + x[1] + '</b>' +
+      '<span class="stime">' + (at ? fmtWhen(at) : '—') + '</span></div>';
+  }).join('');
+  return '<div class="card"><div class="card-h"><label>سجل اللينك</label><span class="hint">من ملف الطابور</span></div>' +
+    '<div class="steps">' + rows + '</div>' +
+    (l.step ? '<p class="srcline">الخطوة الحالية: ' + esc(l.step) + '</p>' : '') +
+    (any ? '' : '<p class="note" style="margin:8px 0 0">المنفّذ مش بيسجّل أوقات الخطوات للينك ده لحد دلوقتي، فكله «—». الصفحة مش بتخمّن.</p>') +
+    '</div>';
 }
 
 /* ---------- actions ---------- */
@@ -925,6 +949,15 @@ async function load(showToast) {
   if (showToast && !state.error) toast('الاتصال شغال');
 }
 
+
+/* ساعة بالثواني 07:27:05 — لأوقات الخطوات */
+function fmtClock(iso) {
+  if (!iso) return null;
+  var d = new Date(iso);
+  if (isNaN(d.getTime())) return null;
+  var p = function (n) { return (n < 10 ? '0' : '') + n; };
+  return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+}
 
 /* date with latin digits, Cairo time: 29/12 06:06 */
 function fmtWhen(iso) {
@@ -1244,6 +1277,7 @@ async function runActionsPreviews() {
   // 1) اطلب معاينة لكل لينك (سريعة: آخر ٢٠٠ رسالة)
   for (var i = 0; i < P.items.length; i++) {
     P.items[i].t0 = Date.now();
+    P.items[i].dispatchedAt = new Date().toISOString();
     try { await dispatchPreview(P.items[i], 'partial'); P.items[i].state = 'queued'; }
     catch (e) { P.items[i].state = 'failed'; P.items[i].error = (e && e.text) || 'الطلب مشتغلش'; }
   }
@@ -1259,7 +1293,7 @@ function stopPoll() { if (P.timer) { clearInterval(P.timer); P.timer = null; } }
 
 function startPoll() {
   stopPoll();
-  P.timer = setInterval(pollPreviews, 3000);
+  P.timer = setInterval(pollPreviews, 2000);   // كل ثانيتين: الفشل يبان بسرعة مش بعد المهلة
 }
 
 async function pollPreviews() {
@@ -1289,6 +1323,7 @@ async function pollPreviews() {
     if (hit.state === 'done') { it.data = hit; it.state = 'done'; changed = true; }
     else if (hit.state === 'failed') { it.state = 'failed'; it.error = hit.error || 'المعاينة فشلت'; changed = true; }
     else {
+      it.hit = hit;                                  // أوقات الخطوات بتوصل قبل ما العنصر يخلص
       if (it.state !== 'running') { it.state = 'running'; changed = true; }
       var sc = num(hit.scanned);
       if (sc != null && sc !== it.scanned) { it.scanned = sc; changed = true; }
@@ -1301,6 +1336,59 @@ async function pollPreviews() {
   if (changed) render();
   var allDone = P.items.every(function (it) { return it.state === 'done' || it.state === 'failed'; });
   if (allDone) { stopPoll(); P.busy = false; P.done = true; render(); }
+}
+
+/* ---------- سجل خطوات المعاينة: من أوقات السيرفر، مفيش تخمين ---------- */
+function pvStamp(it, k) {
+  var d = it.data || {}, h = it.hit || {};
+  var v = d[k] || h[k] || null;
+  if (!v && k === 'dispatched_at') v = it.dispatchedAt || null;
+  return v;
+}
+
+function pvSteps(it) {
+  return [
+    ['dispatched_at', 'اتبعت الطلب'],
+    ['started_at', 'السيرفر بدأ'],
+    ['fetch_started_at', 'بيقرا الصفحة'],
+    ['fetch_finished_at', 'خلص القراءة'],
+    ['finished_at', 'خلص']
+  ].map(function (x) { return { key: x[0], label: x[1], at: pvStamp(it, x[0]) }; });
+}
+
+function pvLogHtml(it, idx) {
+  var steps = pvSteps(it);
+  var done = it.state === 'done', failed = it.state === 'failed';
+  var curIdx = -1;
+  if (!done && !failed) {
+    for (var i = 0; i < steps.length; i++) { if (!steps[i].at) { curIdx = i; break; } }
+  }
+  if (failed && curIdx === -1) curIdx = steps.length - 1;   // فشل بعد آخر خطوة مسجلة
+  var rows = steps.map(function (st, i) {
+    var cls = (i === curIdx) ? (failed ? 'fail' : 'cur') : (st.at ? 'done' : 'wait');
+    var t = st.at ? fmtClock(st.at) : (done ? '—' : '');
+    var extra = '';
+    if (i === curIdx) {
+      if (failed) extra = '';   // السبب بيتكتب مرة واحدة تحت السجل
+      else {
+        var base = (steps[i - 1] && steps[i - 1].at) || it.dispatchedAt || null;
+        var secs = base ? Math.round((Date.now() - new Date(base).getTime()) / 1000) : null;
+        if (secs != null && secs > 45) extra = '<i class="stuck">واقف من ' + secs + ' ثانية</i>';
+      }
+    }
+    return '<div class="step ' + cls + '"><span class="sdot"></span><b>' + st.label + '</b>' +
+      '<span class="stime">' + t + '</span>' + extra + '</div>';
+  }).join('');
+
+  var note = '';
+  if (failed) note += '<p class="err">السبب: ' + esc(it.error || 'فشل') + '</p>';
+  if (!done && !failed && !steps[1].at) {
+    var s2 = it.dispatchedAt ? Math.round((Date.now() - new Date(it.dispatchedAt).getTime()) / 1000) : null;
+    if (s2 != null && s2 > 45) note += '<p class="note" style="color:#8f2318;margin:8px 0 0">مفيش أي رد من السيرفر من ' + s2 + ' ثانية. غالبًا الـworkflow «preview» مش منشور أو الطلب مش واصل. جرّب تحديث الصفحة، ولو اتكرر راجع «إعداد المعاينة».</p>';
+  }
+  if (done && !steps[1].at) note += '<p class="note" style="margin:8px 0 0">الرد ده مجاش فيه أوقات الخطوات، فالمسجل هو اللي عنده وقت بس («—» = مش متسجل).</p>';
+
+  return '<div class="steps">' + rows + '</div>' + note;
 }
 
 /* الرقم تقريبي؟ (note من السيرفر بيقول آخر ٢٠٠، أو فلاج صريح) */
@@ -1328,7 +1416,7 @@ function pvScanLine(it) {
       if (wait > 0) return (sourceOf(it.url) === 'telegram' ? 'تليجرام' : 'المصدر') + ' حظر مؤقت · فاضل ' + wait + ' ثانية وبيكمّل لوحده';
       return 'بيعد كل القناة… ' + secs + ' ثانية' + (num(it.scanned) != null ? ' · عدّ ' + num(it.scanned) + ' رسالة لحد دلوقتي' : '');
     }
-    return 'بيحضر… ' + secs + ' ثانية';
+    return '';
   }
   if (it.state === 'done' && it.scan === 'all') return 'العدّ الكامل خلص في ' + secs + ' ثانية';
   return '';
@@ -1371,16 +1459,30 @@ function pvCounts(d) {
   ];
 }
 
+function pvClockText() {
+  if (P.busy) return 'بيحضر… ' + pvElapsed() + ' ثانية';
+  if (!P.done) return '';
+  var anyOk = P.items.some(function (it) { return it.state === 'done'; });
+  return (anyOk ? 'خلص في ' : 'وقف بعد ') + pvElapsed() + ' ثانية';
+}
+
 function renderPreviewStatus() {
   var el = q('#pvClock');
-  if (el) el.textContent = P.busy ? ('بيحضر… ' + pvElapsed() + ' ثانية') : (P.done ? ('خلص في ' + pvElapsed() + ' ثانية') : '');
+  if (el) el.textContent = pvClockText();
   P.items.forEach(function (it, idx) {
     var s2 = q('#pvScan' + idx);
     if (s2) s2.textContent = pvScanLine(it);
   });
+  P.items.forEach(function (it, idx) {
+    if (it.state === 'done' || it.state === 'failed') return;
+    var w = q('#pvLogWrap' + idx);
+    if (w) w.innerHTML = pvLogHtml(it, idx);
+  });
   if (state.pvDetail != null) {
     var sd = q('#pvScanDetail'), dit = P.items[state.pvDetail];
     if (sd && dit) sd.textContent = pvScanLine(dit);
+    var wd = q('#pvLogWrapD');
+    if (wd && dit) wd.innerHTML = pvLogHtml(dit, 'D');
   }
 }
 
@@ -1423,7 +1525,7 @@ function renderPvDetail(box) {
       '<div class="card-h"><label>تفاصيل المصدر</label><span class="hint">' + (it.scan === 'all' ? 'عدّ كامل' : 'سريع') + '</span></div>' +
       '<p class="srcline" id="pvScanDetail">' + esc(pvScanLine(it)) + '</p>' +
       '<div class="cnts" style="margin:8px 0">' + cells + '</div>' +
-      (it.error ? '<p class="err">السبب: ' + esc(it.error) + '</p>' : '') +
+      '<div id="pvLogWrapD">' + pvLogHtml(it, 'D') + '</div>' +
       (d.note ? '<p class="note" style="margin:8px 0 0">' + esc(d.note) + '</p>' : '') +
       acts +
     '</div>' +
@@ -1437,7 +1539,7 @@ function renderPreview() {
   if (state.pvDetail != null) { renderPvDetail(box); return; }
   var head = '<div class="card">' +
     '<div class="card-h"><label>معاينة قبل التنزيل</label><span class="hint">' + (P.mode === 'worker' ? 'فورية (Worker)' : 'عبر GitHub Actions') + '</span></div>' +
-    '<p class="srcline" id="pvClock">' + (P.busy ? ('بيحضر… ' + pvElapsed() + ' ثانية') : (P.done ? ('خلص في ' + pvElapsed() + ' ثانية') : '')) + '</p>' +
+    '<p class="srcline" id="pvClock">' + pvClockText() + '</p>' +
     '<p class="note" style="margin:6px 0 0">المعاينة بتقرا الصفحة وبتعدّ اللي فيها. مفيش أي ملف بيتنزّل، ومفيش حاجة بتدخل الطابور قبل ما توافق.</p>' +
     (P.err ? '<p class="note" style="color:#8f2318;margin:8px 0 0">' + esc(P.err) + '</p>' : '') +
   '</div>';
@@ -1449,7 +1551,8 @@ function renderPreview() {
       ? ('جاهزة' + (via === 'session' ? ' · بجلسة تليجرام' : (via === 'http' ? ' · قراءة عادية' : '')) + (it.scan === 'all' ? ' · عدّ كامل' : ''))
       : it.state === 'failed' ? 'فشلت'
       : it.state === 'running' ? (it.scan === 'all' ? 'بيعد' : 'بيحضر')
-      : (it.scan === 'all' ? 'بيعد' : 'في الانتظار');
+      : it.state === 'pending' ? 'في الانتظار'
+      : (it.scan === 'all' ? 'بيعد' : 'بيحضر');
     var cls = it.state === 'done' ? 'up' : it.state === 'failed' ? 'fail' : 'wait';
     var counts = it.state === 'done' ? pvCounts(d).map(function (c) {
       return '<span class="ct">' + c[0] + ' ' + (num(c[1]) == null ? '—' : num(c[1])) + '</span>';
@@ -1470,6 +1573,7 @@ function renderPreview() {
         '<div class="job-main"><b>' + esc(shortUrl(it.url)) + '</b><span class="url">' + esc(it.url) + '</span></div>' +
         '<span class="st ' + cls + '">' + stateTxt + '</span></div>' +
       '<p class="srcline" id="pvScan' + idx + '">' + esc(pvScanLine(it)) + '</p>' +
+      '<div id="pvLogWrap' + idx + '">' + pvLogHtml(it, idx) + '</div>' +
       (it.state !== 'done' && it.prevCounts
         ? '<div class="cnts" style="margin:4px 0;opacity:.55">' + pvCounts({ counts: it.prevCounts }).map(function (c) {
             return '<span class="ct">' + c[0] + ' ' + (num(c[1]) == null ? '—' : num(c[1])) + '</span>';
@@ -1484,7 +1588,7 @@ function renderPreview() {
           vids +
           (thumbs ? '<div class="imgrid">' + thumbs + '</div>' : '<p class="srcline">مفيش صور مصغّرة في الصفحة دي.</p>') +
           (pvApproximate(it) ? '<p class="note" style="margin:8px 0 0">الرقم ده من آخر ٢٠٠ رسالة. «تفاصيل» فيها العدّ الكامل وتوزيع الأنواع.</p>' : (d.note ? '<p class="note" style="margin:8px 0 0">' + esc(d.note) + '</p>' : ''))
-        : (it.error ? '<p class="err">السبب: ' + esc(it.error) + '</p>' : (it.scan === 'all' && it.prevCounts ? '' : '<p class="srcline">مستني رد السيرفر…</p>'))) +
+        : '') +
     '</div>';
   }).join('');
 
