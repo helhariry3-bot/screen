@@ -837,7 +837,12 @@ function renderRun(isTg) {
 }
 
 function renderFoot() {
-  var btn = q('#footBtn'), sub = q('#footSub');
+  var btn = q('#footBtn'), sub = q('#footSub'), add = q('#footAdd');
+  if (add) {
+    var compose = (state.view === 'telegram' || state.view === 'sites');
+    add.hidden = !compose;
+    add.className = 'btn ghost' + (compose && (btn.textContent || '').length > 10 ? ' wide' : '');
+  }
   if (state.view === 'setup') { btn.textContent = 'حفظ واختبار'; btn.className = 'btn'; sub.textContent = 'التوكن بيتحفظ في المتصفح بس'; return; }
   if (state.view === 'detail') {
     var l = links().filter(function (x) { return x.id === state.detailId; })[0];
@@ -2024,6 +2029,7 @@ function footAction() {
 function boot() {
   try { history.replaceState({ n: 0 }, ''); } catch (e) { }
   q('#footBtn').onclick = footAction;
+  if (q('#footAdd')) q('#footAdd').onclick = addLinks;
   if (window.Telegram && window.Telegram.WebApp) {
     try {
       Telegram.WebApp.ready();
