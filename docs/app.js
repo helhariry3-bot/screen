@@ -341,6 +341,59 @@ function saveImgKeys() {
   renderSetup();
 }
 
+
+/* ---------- حالة كل مصدر: الأرقام بتيجي من ملف الطابور نفسه (sources) ---------- */
+function sourcesMap() {
+  var d = state.data || {};
+  var src = d.sources;
+  if (!src || typeof src !== 'object') return null;
+  return src;
+}
+
+function sourceKeyFromUrl(u) {
+  try {
+    var url = new URL(u);
+    var host = url.hostname.toLowerCase();
+    if (/(^|\.)t\.me$|(^|\.)telegram\.me$/.test(host)) {
+      var seg = url.pathname.split('/').filter(Boolean);
+      return seg[0] ? '@' + seg[0] : host;
+    }
+    return host.replace(/^www\./, '');
+  } catch (e) { return null; }
+}
+
+function fmtWhenShort(iso) {
+  if (!iso) return null;
+  var d = new Date(iso);
+  if (isNaN(d.getTime())) return null;
+  var p = function (n) { return (n < 10 ? '0' : '') + n; };
+  return p(d.getDate()) + '/' + p(d.getMonth() + 1) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+
+function renderSourcesCard() {
+  var src = sourcesMap();
+  if (!src) {
+    return '<div class="card">' +
+      '<div class="card-h"><label>حالة المصادر</label><span class="hint">من ملف الطابور</span></div>' +
+      '<p class="note" style="margin:0">ملف الطابور مفيهوش جزء `sources` لحد دلوقتي، فمفيش أرقام متسجلة. الصفحة مش بتحسبها بنفسها عشان ما تظهرش أرقام مش حقيقية.</p>' +
+    '</div>';
+  }
+  var keys = Object.keys(src);
+  var rows = keys.map(function (k) {
+    var v = src[k] || {};
+    var done = num(v.done), rem = num(v.remaining), last = fmtWhenShort(v.last_done_at || v.updated_at);
+    return '<li class="row"><span class="ava blue">' + esc(String(k).replace(/^@/, '').slice(0, 1).toUpperCase()) + '</span>' +
+      '<div class="row-main"><b>' + esc(k) + '</b>' +
+        '<span>نزل ' + (done == null ? '—' : done) + ' · فاضل ' + (rem == null ? '—' : rem) + ' · آخر تنزيل ' + (last || '—') + '</span></div>' +
+      '<span class="pill">' + (num(v.jobs) == null ? '—' : num(v.jobs) + ' لينك') + '</span></li>';
+  }).join('');
+  return '<div class="card">' +
+    '<div class="card-h"><label>حالة المصادر</label><span class="hint">من ملف الطابور</span></div>' +
+    (rows ? '<ul class="rows">' + rows + '</ul>' : '<p class="note" style="margin:0">مفيش مصادر متسجلة في الملف.</p>') +
+    '<p class="note">الأرقام دي بيكتبها السيرفر في ملف الطابور (sources). اللي مش متسجل بيظهر «—».</p>' +
+  '</div>';
+}
+
 function renderSetup() {
   var box = q('#setupBox');
   box.innerHTML =
@@ -369,6 +422,7 @@ function renderSetup() {
       '<label class="fld"><span>Openverse client secret</span><input id="kOvSecret" dir="ltr" type="password" placeholder="اختياري" value="' + esc(imgKeys().openverseSecret || '') + '"></label>' +
       '<div class="sheet-acts" style="margin-top:4px"><button class="btn ghost" onclick="saveImgKeys()">حفظ المفاتيح</button></div>' +
     '</div>' +
+    renderSourcesCard() +
     '<div class="card">' +
       '<div class="card-h"><label>المعاينة</label></div>' +
       '<p class="note" style="margin:0 0 10px">سايبها فاضية = المعاينة بتمشي على GitHub Actions (أبطأ، بس من غير أي إعداد). لو حطيت رابط Worker بتبقى فورية.</p>' +
@@ -389,6 +443,9 @@ function connectionText() {
 
 /* ---------- المسودة: اللينك والوجهة بيفضلوا موجودين مهما اتغيّر النوع أو اتعاد الرسم ---------- */
 function draftKey() { return state.view === 'telegram' ? 'telegram' : 'web'; }
+/* التابين بيرسموا نفس الـids، فالبحث لازم يكون جوه كارت التاب الظاهر مش في الصفحة كلها */
+function composeRoot() { return q(state.view === 'telegram' ? '#composeBox' : '#composeBoxWeb'); }
+function cq(sel) { var r = composeRoot(); return r ? q(sel, r) : null; }
 function curDraft() {
   var k = draftKey();
   if (!state.draft[k] || typeof state.draft[k] !== 'object') state.draft[k] = { paste: '', dest: '' };
@@ -409,13 +466,13 @@ function onDraft(kind, val) {
   renderFoot();
 }
 function updatePasteCount() {
-  var el = q('#pasteCount');
+  var el = cq('#pasteCount');
   if (!el) return;
   var n = draftLines().length;
   el.textContent = n + (n === 1 ? ' لينك' : ' لينكات');
 }
 function renderTypeHint() {
-  var el = q('#typeHint');
+  var el = cq('#typeHint');
   if (!el) return;
   var t = state.types[state.view === 'telegram' ? 'telegram' : 'web'][0];
   var n = draftLines().length;
@@ -429,7 +486,7 @@ function chipHtml(types) {
 }
 /* تغيير النوع بيحدّث الشرائح والسطر بس — مش بيعيد بناء الخانة */
 function renderChips() {
-  var row = q('#chipsRow');
+  var row = cq('#chipsRow');
   if (row) row.innerHTML = chipHtml(state.types[state.view === 'telegram' ? 'telegram' : 'web']);
   renderTypeHint();
 }
@@ -446,36 +503,7 @@ function renderCompose() {
     '<input id="destInput" dir="auto" list="destList" oninput="onDraft(\'dest\', this.value)" value="' + esc(d.dest || '') + '" placeholder="' + (dests.length ? esc(dests[0]) : 'اسم القناة أو المجموعة') + '">' +
     '<datalist id="destList">' + destOpts + '</datalist></label>';
 
-  var sourcesHtml;
-  if (isTg) {
-    var tgLinks = links().filter(function (l) { return sourceOf(l.url || '') === 'telegram'; });
-    var hosts = {};
-    tgLinks.forEach(function (l) {
-      var h = hostOf(l.url || '');
-      var parts = (new URL(l.url)).pathname.split('/').filter(Boolean);
-      var ch = parts[0] ? '@' + parts[0] : h;
-      hosts[ch] = (hosts[ch] || 0) + 1;
-    });
-    var rows = Object.keys(hosts).map(function (k) {
-      return '<li class="row"><span class="ava blue">' + esc(k.replace('@', '').slice(0, 1)) + '</span>' +
-        '<div class="row-main"><b>' + esc(k) + '</b><span>' + hosts[k] + ' لينك في الطابور</span></div>' +
-        '<span class="pill">من الطابور</span></li>';
-    }).join('');
-    sourcesHtml = '<div class="card"><div class="card-h"><label>مصادر ظهرت في الطابور</label><span class="hint">بتتقرا من الطابور</span></div>' +
-      (rows ? '<ul class="rows">' + rows + '</ul>' : '<p class="note" style="margin:0">مفيش مصادر تليجرام في الطابور لسه.</p>') +
-      '<p class="note">القايمة الثابتة بتتظبط في إعدادات البوت، والصفحة بتقرأ منها اللي دخل الطابور فعلاً.</p></div>';
-  } else {
-    var webLinks = links().filter(function (l) { return sourceOf(l.url || '') === 'web'; });
-    var byHost = {};
-    webLinks.forEach(function (l) { var h = hostOf(l.url || ''); if (h) byHost[h] = (byHost[h] || 0) + 1; });
-    var rows2 = Object.keys(byHost).map(function (h) {
-      return '<li class="row"><span class="ava">' + esc(h.slice(0, 1).toUpperCase()) + '</span>' +
-        '<div class="row-main"><b>' + esc(h) + '</b><span>' + byHost[h] + ' لينك في الطابور</span></div></li>';
-    }).join('');
-    sourcesHtml = '<div class="card"><div class="card-h"><label>مواقع ظهرت في الطابور</label><span class="hint">بتتقرا من الطابور</span></div>' +
-      (rows2 ? '<ul class="rows">' + rows2 + '</ul>' : '<p class="note" style="margin:0">مفيش لينكات مواقع في الطابور لسه.</p>') +
-      '<p class="note">مفيش قايمة مواقع محفوظة في الطابور لحد دلوقتي، فالصفحة بتعرض اللي استخدمته فعلاً.</p></div>';
-  }
+  var sourcesHtml = '';
 
   var target = isTg ? '#composeBox' : '#composeBoxWeb';
   q(target).innerHTML =
@@ -494,7 +522,7 @@ function renderCompose() {
   renderRun(isTg);
   updatePasteCount();
   renderTypeHint();
-  var ta = q('#pasteBox');
+  var ta = cq('#pasteBox');
   ta.addEventListener('input', function () {
     var n = ta.value.split('\n').filter(function (l) { return l.trim(); }).length;
     q('#pasteCount').textContent = n + (n === 1 ? ' لينك' : ' لينكات');
@@ -539,17 +567,9 @@ function renderFoot() {
     sub.textContent = 'المسح بيشيل السطور من الطابور، مش بيمسح الملفات';
     return;
   }
-  if (state.view === 'sites') {
-    btn.textContent = 'اعرض المعاينة';
-    btn.className = 'btn';
-    var nw = q('#pasteBox') ? q('#pasteBox').value.split('\n').filter(function (x) { return x.trim(); }).length : 0;
-    var tw = state.types.web;
-    sub.textContent = nw + (nw === 1 ? ' لينك' : ' لينكات') + ' · نوع: ' + (tw.length ? tw.map(function (x) { return typeLabel(x); }).join(' · ') : 'مش محدد') + ' · معاينة الأول';
-    return;
-  }
-  btn.textContent = 'أضف للطابور';
+  btn.textContent = 'معاينة';
   btn.className = 'btn';
-  var n = q('#pasteBox') ? q('#pasteBox').value.split('\n').filter(function (x) { return x.trim(); }).length : 0;
+  var n = draftLines().length;
   var t = state.types[state.view === 'telegram' ? 'telegram' : 'web'];
   sub.textContent = n + (n === 1 ? ' لينك' : ' لينكات') + ' · نوع: ' + (t.length ? t.map(function (x) { return typeLabel(x); }).join(' · ') : 'مش محدد');
 }
@@ -1316,7 +1336,8 @@ function renderPreview() {
   var anyDone = P.items.some(function (it) { return it.state === 'done'; });
   var acts = '<div class="sheet-acts" style="margin-top:10px">' +
     (anyDone ? '<button class="btn" onclick="approvePreview()">دخّل الطابور</button>' : '') +
-    '<button class="btn ghost" onclick="cancelPreview()">إلغاء</button></div>';
+    '<button class="btn ghost" onclick="cancelPreview()">إلغاء</button></div>' +
+    (P.done && !anyDone ? '<div class="sheet-acts" style="margin-top:8px"><button class="btn ghost" onclick="addWithoutPreview()">دخّل الطابور من غير معاينة</button></div>' : '');
 
   box.innerHTML = head + rows + acts;
 }
@@ -1332,7 +1353,7 @@ function pvPick(idx, i) {
 async function approvePreview() {
   var ready = P.items.filter(function (it) { return it.state === 'done'; });
   if (!ready.length) { toast('مفيش معاينة جاهزة'); return; }
-  var type = state.types.web[0] || null;
+  var type = state.types[draftKey()][0] || null;
   var dest = (curDraft().dest || '').trim();
   busy(true);
   var addedIds = [], dup = 0;
@@ -1379,6 +1400,11 @@ async function approvePreview() {
   finally { busy(false); }
 }
 
+async function addWithoutPreview() {
+  stopPreviewTimers();
+  await addLinks();   // نفس مسار الإضافة القديم، بيسأل عن النوع والوجهة من المسودة
+}
+
 function cancelPreview() {
   stopPreviewTimers();
   P.busy = false; P.done = false; P.items = []; P.err = null; P.t0 = 0;
@@ -1391,8 +1417,7 @@ function footAction() {
   if (state.view === 'setup') return saveSetup();
   if (state.view === 'detail') { state.view = 'queue'; return render(); }
   if (state.view === 'queue') return clearDone();
-  if (state.view === 'sites') return startPreview();
-  return addLinks();
+  return startPreview();   // التابين بيبدأوا بمعاينة، والكتابة في الطابور بعد الموافقة
 }
 
 /* boot */
