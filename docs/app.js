@@ -73,9 +73,15 @@ function stateClass(s) {
 function typeIcon(t) {
   if (t === 'audio') return '<svg viewBox="0 0 24 24"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg>';
   if (t === 'doc') return '<svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8l-5-5z"/><path d="M14 3v5h5"/></svg>';
+  if (t === 'images') return '<svg viewBox="0 0 24 24"><rect x="7" y="3" width="14" height="12" rx="2.5"/><circle cx="11.5" cy="7.5" r="1.4"/><path d="M8 13l3.5-3.5 3 3 2-1.5 3 2.5"/><path d="M17 18.5A3.5 3.5 0 0113.5 21H6a3 3 0 01-3-3v-7.5A3.5 3.5 0 016.5 7"/></svg>';
   if (t === 'image') return '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.8"/><path d="M4 18l5-5 4 4 3-2 4 3"/></svg>';
   return '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9l5 3-5 3V9z"/></svg>';
 }
+function typeLabel(t) {
+  var m = { video: 'فيديو', audio: 'صوت', doc: 'مستند', images: 'صور', image: 'صور' };
+  return m[t] || '—';
+}
+
 function shortUrl(u) {
   try {
     var x = new URL(u);
@@ -212,8 +218,8 @@ function toUI(j) {
     id: j.id,
     seq: j.seq,
     url: j.url || '',
-    type: d.type || null,
-    destination: d.destination || null,
+    type: j.type || d.type || null,
+    destination: (j.target && j.target !== 'me') ? j.target : (d.destination || null),
     size_bytes: j.size,
     quality: j.quality || null,
     state: MAP_STATE[String(j.state || '').toLowerCase()] || j.state,
@@ -274,18 +280,19 @@ function destinationName(l) {
 
 /* ---------- rendering ---------- */
 function render() {
-  q('#hdrTitle').textContent = state.view === 'queue' ? 'الطابور' : (state.view === 'detail' ? 'تفاصيل اللينك' : (state.view === 'setup' ? 'الإعداد' : 'روابط'));
+  q('#hdrTitle').textContent = state.view === 'queue' ? 'الطابور' : (state.view === 'detail' ? 'تفاصيل اللينك' : (state.view === 'setup' ? 'الإعداد' : (state.view === 'search' ? 'بحث صور' : 'روابط')));
   var sub = '';
   if (state.view === 'queue') {
     var rs = runState();
     sub = links().length ? (links().length + ' لينكات · ' + (rs === 'running' ? 'واحد بينزل دلوقتي' : (rs === 'stopped' ? 'التشغيل موقوف من الصفحة' : (queuedCount() + ' مستنيين التشغيل')))) : 'الطابور فاضي';
   }
   if (state.view === 'detail') sub = 'من الطابور';
+  if (state.view === 'search') sub = 'دوّر بكلمة أو بالصورة، ونزّل على تليجرام';
   if (state.view === 'telegram' || state.view === 'sites') sub = state.view === 'telegram' ? 'الصق اللينك، اختار النوع، دخّل الطابور' : 'أي لينك من بره';
   q('#hdrSub').textContent = sub;
 
   var isSub = (state.view === 'queue' || state.view === 'detail' || state.view === 'setup');
-  var hideFoot = state.view === 'setup';
+  var hideFoot = (state.view === 'setup' || state.view === 'search');
   if (q('#footBtn')) q('#footBtn').style.display = hideFoot ? 'none' : 'block';
   if (q('#footSub')) q('#footSub').style.display = hideFoot ? 'none' : 'block';
   q('#qbtn').style.display = (isSub || !configured()) ? 'none' : 'flex';
@@ -302,7 +309,20 @@ function render() {
   if (state.view === 'queue') renderQueue();
   if (state.view === 'detail') renderDetail();
   if (state.view === 'setup') renderSetup();
+  if (state.view === 'search') renderSearch();
   renderFoot();
+}
+
+
+function saveImgKeys() {
+  var k = imgKeys();
+  var v = function (id) { var el = q('#' + id); return el ? el.value.trim() : ''; };
+  k.pexels = v('kPexels');
+  k.openverseId = v('kOvId');
+  k.openverseSecret = v('kOvSecret');
+  setImgKeys(k);
+  toast('المفاتيح اتحفظت');
+  renderSetup();
 }
 
 function renderSetup() {
@@ -324,6 +344,14 @@ function renderSetup() {
     '<div class="card">' +
       '<div class="card-h"><label>حالة الاتصال</label></div>' +
       '<p class="note" style="margin:0">' + esc(connectionText()) + '</p>' +
+    '</div>' +
+    '<div class="card">' +
+      '<div class="card-h"><label>مفاتيح بحث الصور (اختياري)</label></div>' +
+      '<p class="note" style="margin:0 0 10px">ويكيميديا كومنز ومكتبة الكونجرس وناسا شغالين من غير أي مفتاح. المفاتيح دي بتزوّد مصادر، وبتتحفظ في المتصفح ده بس.</p>' +
+      '<label class="fld"><span>مفتاح بيكسيلز</span><input id="kPexels" dir="ltr" placeholder="اختياري" value="' + esc(imgKeys().pexels || '') + '"></label>' +
+      '<label class="fld"><span>Openverse client id</span><input id="kOvId" dir="ltr" placeholder="اختياري" value="' + esc(imgKeys().openverseId || '') + '"></label>' +
+      '<label class="fld"><span>Openverse client secret</span><input id="kOvSecret" dir="ltr" type="password" placeholder="اختياري" value="' + esc(imgKeys().openverseSecret || '') + '"></label>' +
+      '<div class="sheet-acts" style="margin-top:4px"><button class="btn ghost" onclick="saveImgKeys()">حفظ المفاتيح</button></div>' +
     '</div>';
 }
 
@@ -338,7 +366,7 @@ function connectionText() {
 function renderCompose() {
   var isTg = state.view === 'telegram';
   var types = state.types[isTg ? 'telegram' : 'web'];
-  var chips = [['video', 'فيديو'], ['audio', 'صوت'], ['doc', 'مستند'], ['image', 'صورة']].map(function (t) {
+  var chips = [['video', 'فيديو'], ['audio', 'صوت'], ['doc', 'مستند'], ['images', 'صور']].map(function (t) {
     var on = types.indexOf(t[0]) >= 0;
     return '<button class="chip' + (on ? ' on' : '') + '" onclick="toggleType(\'' + t[0] + '\')">' + typeIcon(t[0]) + t[1] + '</button>';
   }).join('');
@@ -388,7 +416,7 @@ function renderCompose() {
       '<div class="paste-foot"><span class="cnt" id="pasteCount">0 لينك</span>' +
         '<button class="mini pri" onclick="pasteFromClipboard()">لزق من الحافظة</button></div>' +
     '</div>' +
-    '<div class="card"><div class="card-h"><label>نوع الملفات</label><span class="hint">تقدر تختار أكتر من نوع</span></div>' +
+    '<div class="card"><div class="card-h"><label>نوع الملفات</label><span class="hint">نوع واحد لكل لينك</span></div>' +
       '<div class="chips">' + chips + '</div></div>' +
     '<div class="card"><div class="card-h"><label>الوجهة</label></div>' + destField + '</div>' +
     sourcesHtml;
@@ -443,7 +471,7 @@ function renderFoot() {
   btn.className = 'btn';
   var n = q('#pasteBox') ? q('#pasteBox').value.split('\n').filter(function (x) { return x.trim(); }).length : 0;
   var t = state.types[state.view === 'telegram' ? 'telegram' : 'web'];
-  sub.textContent = n + (n === 1 ? ' لينك' : ' لينكات') + ' · نوع: ' + (t.length ? t.map(function (x) { return { video: 'فيديو', audio: 'صوت', doc: 'مستند', image: 'صورة' }[x]; }).join(' · ') : 'مش محدد');
+  sub.textContent = n + (n === 1 ? ' لينك' : ' لينكات') + ' · نوع: ' + (t.length ? t.map(function (x) { return typeLabel(x); }).join(' · ') : 'مش محدد');
 }
 
 function renderQueue() {
@@ -515,7 +543,7 @@ function renderDetail() {
     '<div class="card"><div class="job-top"><span class="tico">' + typeIcon(l.type) + '</span>' +
       '<div class="job-main"><b>' + esc(shortUrl(l.url)) + '</b><span class="url">' + esc(l.url) + '</span></div>' +
       '<span class="st ' + stateClass(l.state) + '">' + stateAr(l.state) + '</span></div>' +
-      '<div class="meta"><span>' + fmtSize(l.size_bytes) + '</span><i>·</i><span>الوجهة: ' + esc(destinationName(l) || UNKNOWN) + '</span><i>·</i><span>' + esc(l.executor || 'المنفّذ لسه') + '</span></div>' +
+      '<div class="meta"><span>النوع: ' + typeLabel(l.type) + '</span><i>·</i><span>' + fmtSize(l.size_bytes) + '</span><i>·</i><span>الوجهة: ' + esc(destinationName(l) || UNKNOWN) + '</span><i>·</i><span>' + esc(l.executor || 'المنفّذ لسه') + '</span></div>' +
       '<div class="meta"><span>محاولات: ' + (num(l.attempts) == null ? '—' : num(l.attempts)) + '</span><i>·</i><span>اتضاف: ' + esc(fmtWhen(l.created_at)) + '</span>' +
       (l.run_url ? '<i>·</i><a class="run-link" href="' + esc(l.run_url) + '" target="_blank" rel="noopener">افتح التشغيل</a>' : '') + '</div>' +
     '</div>' +
@@ -544,14 +572,13 @@ function openQueue() { state.view = 'queue'; render(); }
 function openSetup() { state.view = 'setup'; render(); }
 function openDetail(id) { state.detailId = id; state.view = 'detail'; render(); }
 function back() {
-  if (state.view === 'detail' || state.view === 'queue' || state.view === 'setup') { state.view = state.tab; render(); return; }
+  if (state.view === 'detail' || state.view === 'queue' || state.view === 'setup' || state.view === 'search') { state.view = (state.view === 'search' ? 'telegram' : state.tab); state.tab = state.view; render(); return; }
   if (window.Telegram && Telegram.WebApp) Telegram.WebApp.close();
 }
 function toggleType(t) {
   var key = state.view === 'telegram' ? 'telegram' : 'web';
-  var arr = state.types[key];
-  var i = arr.indexOf(t);
-  if (i >= 0) arr.splice(i, 1); else arr.push(t);
+  // one type per link: picking a chip replaces the previous pick
+  state.types[key] = [t];
   renderCompose(); renderFoot();
 }
 
@@ -605,7 +632,7 @@ async function addLinks() {
       lines.forEach(function (u) {
         var exists = doc.jobs.some(function (j) {
           var d = (j.detail && typeof j.detail === 'object') ? j.detail : {};
-          return j.url === u && (d.destination || '') === dest && j.state !== 'failed';
+          return j.url === u && (j.target || d.destination || 'me') === (dest || 'me') && j.state !== 'failed';
         });
         if (exists) { dup++; return; }
         seq += 1;
@@ -623,6 +650,8 @@ async function addLinks() {
           created_at: new Date().toISOString(),
           updated_at: new Date().toISOString(),
           run_url: null,
+          type: type,
+          target: dest || 'me',
           detail: { type: type, destination: dest || null, source: sourceOf(u) }
         });
         addedIds.push(id);
@@ -697,6 +726,7 @@ async function act(id, action, extra) {
       if (action === 'dest') {
         job.detail = (job.detail && typeof job.detail === 'object') ? job.detail : {};
         job.detail.destination = extra || null;
+        job.target = extra || 'me';
         job.updated_at = new Date().toISOString();
         return doc;
       }
@@ -802,6 +832,228 @@ function fmtWhen(iso) {
   return dd + '/' + mo + ' ' + hh + ':' + mi;
 }
 
+
+/* ---------- بحث الصور: مصادر مجانية بدون مفتاح، ومزوّدين بمفتاح لو اتحط ---------- */
+var KEYS_LS = 'tgcopy.keys.v1';
+function imgKeys() { try { return JSON.parse(localStorage.getItem(KEYS_LS) || '{}') || {}; } catch (e) { return {}; } }
+function setImgKeys(k) { try { localStorage.setItem(KEYS_LS, JSON.stringify(k)); } catch (e) { } }
+
+var S = { q: '', items: [], busy: false, from: null, tried: [], picked: null, rev: '', msg: '' };
+
+function norm(thumb, full, title, provider) {
+  return { thumb: thumb || '', full: full || thumb || '', title: title || '', provider: provider };
+}
+
+async function pvPexels(q) {
+  var k = imgKeys().pexels; if (!k) return null;
+  var r = await fetch('https://api.pexels.com/v1/search?query=' + encodeURIComponent(q) + '&per_page=24', { headers: { Authorization: k } });
+  if (!r.ok) throw { text: 'بيكسيلز رد ' + r.status };
+  var j = await r.json();
+  return (j.photos || []).map(function (p) { return norm(p.src.small, p.src.original, p.alt, 'بيكسيلز'); });
+}
+
+var _ovTok = null, _ovExp = 0;
+async function openverseToken() {
+  var k = imgKeys();
+  if (!k.openverseId || !k.openverseSecret) return null;
+  if (_ovTok && Date.now() < _ovExp) return _ovTok;
+  var body = 'client_id=' + encodeURIComponent(k.openverseId) + '&client_secret=' + encodeURIComponent(k.openverseSecret) + '&grant_type=client_credentials';
+  var r = await fetch('https://api.openverse.org/v1/auth_tokens/token/', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body });
+  if (!r.ok) throw { text: 'توكن Openverse مرفوض (' + r.status + ')' };
+  var j = await r.json();
+  _ovTok = j.access_token; _ovExp = Date.now() + ((j.expires_in || 3600) - 60) * 1000;
+  return _ovTok;
+}
+async function pvOpenverse(q) {
+  var t = await openverseToken(); if (!t) return null;
+  var r = await fetch('https://api.openverse.org/v1/images/?q=' + encodeURIComponent(q) + '&page_size=24', { headers: { Authorization: 'Bearer ' + t } });
+  if (!r.ok) throw { text: 'Openverse رد ' + r.status };
+  var j = await r.json();
+  return (j.results || []).map(function (x) { return norm(x.thumbnail, x.url, x.title, 'Openverse'); });
+}
+
+async function pvCommons(q) {
+  var u = 'https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrsearch=' +
+    encodeURIComponent(q) + '&gsrnamespace=6&gsrlimit=24&prop=imageinfo&iiprop=url&iiurlwidth=200';
+  var r = await fetch(u);
+  if (!r.ok) throw { text: 'كومنز رد ' + r.status };
+  var j = await r.json();
+  var pages = (j.query && j.query.pages) ? j.query.pages : {};
+  var out = [];
+  Object.keys(pages).forEach(function (k) {
+    var p = pages[k], ii = (p.imageinfo && p.imageinfo[0]) || null;
+    if (!ii) return;
+    if (/\.(svg|tif|tiff|pdf|webm|ogv|djvu|gif)$/i.test(ii.url || '')) return;
+    var full = String(ii.url || '').replace(/\?utm_[^#]*$/, '');
+    out.push(norm(ii.thumburl || ii.url, full, String(p.title || '').replace(/^File:/, ''), 'ويكيميديا كومنز'));
+  });
+  return out;
+}
+
+async function pvLoc(q) {
+  var r = await fetch('https://www.loc.gov/photos/?q=' + encodeURIComponent(q) + '&fo=json&c=24');
+  if (!r.ok) throw { text: 'مكتبة الكونجرس ردت ' + r.status };
+  var j = await r.json();
+  return (j.results || []).map(function (x) { return norm(x.image_url, x.image_url, x.title, 'مكتبة الكونجرس'); })
+    .filter(function (x) { return x.thumb; });
+}
+
+async function pvNasa(q) {
+  var r = await fetch('https://images-api.nasa.gov/search?q=' + encodeURIComponent(q) + '&media_type=image');
+  if (!r.ok) throw { text: 'ناسا ردت ' + r.status };
+  var j = await r.json();
+  var it = (j.collection && j.collection.items) || [];
+  return it.slice(0, 24).map(function (x) {
+    var d = (x.data && x.data[0]) || {}, l = (x.links && x.links[0]) || {};
+    return norm(l.href, l.href, d.title, 'ناسا');
+  }).filter(function (x) { return x.thumb; });
+}
+
+function providerList() {
+  var k = imgKeys();
+  return [
+    { id: 'pexels', name: 'بيكسيلز', has: !!k.pexels, why: 'محتاج مفتاح مجاني', fn: pvPexels },
+    { id: 'openverse', name: 'Openverse', has: !!(k.openverseId && k.openverseSecret), why: 'محتاج مفتاح مجاني', fn: pvOpenverse },
+    { id: 'commons', name: 'ويكيميديا كومنز', has: true, fn: pvCommons },
+    { id: 'loc', name: 'مكتبة الكونجرس', has: true, fn: pvLoc },
+    { id: 'nasa', name: 'ناسا', has: true, fn: pvNasa }
+  ];
+}
+
+async function searchImages() {
+  var inp = q('#sInput');
+  var qq = inp ? inp.value.trim() : '';
+  if (!qq) { toast('اكتب كلمة الأول'); return; }
+  S.q = qq; S.items = []; S.busy = true; S.from = null; S.tried = []; S.msg = ''; S.picked = null;
+  renderSearch();
+  var list = providerList().filter(function (p) { return p.has; });
+  for (var i = 0; i < list.length; i++) {
+    try {
+      var items = await list[i].fn(qq);
+      S.tried.push({ name: list[i].name, n: items ? items.length : 0, ok: true });
+      if (items && items.length) { S.items = items; S.from = list[i].name; break; }
+    } catch (e) {
+      S.tried.push({ name: list[i].name, n: 0, ok: false, why: (e && e.text) || 'مش رادّ' });
+    }
+  }
+  S.busy = false;
+  if (!S.items.length) S.msg = 'مفيش نتايج من أي مصدر. جرّب كلمة تانية أو بالإنجليزي.';
+  renderSearch();
+}
+
+function pickImg(i) {
+  S.picked = (i === null || i === undefined) ? null : i;
+  renderSearch();
+  var sc = q('#scroll');
+  if (sc) sc.scrollTop = 0;
+}
+
+async function addImageJob(url, provider) {
+  if (!configured()) { openSetup(); return; }
+  busy(true);
+  var id = null, dup = false;
+  try {
+    await writeQueue(function (doc) {
+      doc.jobs = doc.jobs || [];
+      var seq = isNum(doc.seq) ? doc.seq : 0;
+      var exists = doc.jobs.some(function (j) {
+        var d = (j.detail && typeof j.detail === 'object') ? j.detail : {};
+        return j.url === url && (j.target || d.destination || 'me') === 'me' && j.state !== 'failed';
+      });
+      if (exists) { dup = true; return doc; }
+      seq += 1; id = 'j' + seq;
+      doc.jobs.push({
+        id: id, seq: seq, url: url, size: null, quality: null,
+        state: 'queued', attempts: 0, executor: null, error_class: null,
+        created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+        run_url: null, type: 'images', target: 'me',
+        detail: { type: 'images', destination: null, source: 'search', provider: provider || null }
+      });
+      doc.seq = seq;
+      doc.updated_at = Math.floor(Date.now() / 1000);
+      return doc;
+    }, 'queue: add image from search');
+    if (id && !paused()) { try { await dispatch(id); } catch (e) { toast('اتضافت، بس التشغيل مشتغلش: ' + (e.text || 'خطأ')); } }
+    await load(false);
+    toast(dup ? 'الصورة دي في الطابور خلاص' : 'الصورة دخلت الطابور');
+    render();
+  } catch (e) { state.error = e; render(); toast(e.text || 'حصل خطأ'); }
+  finally { busy(false); }
+}
+
+function reverseOpen(where) {
+  var inp = q('#sRev');
+  var u = inp ? inp.value.trim() : '';
+  if (!/^https?:\/\//i.test(u)) { toast('حط لينك صورة الأول'); return; }
+  var enc = encodeURIComponent(u);
+  var target = '';
+  if (where === 'google') target = 'https://lens.google.com/uploadbyurl?url=' + enc;
+  if (where === 'yandex') target = 'https://yandex.com/images/search?rpt=imageview&url=' + enc;
+  if (where === 'tineye') target = 'https://tineye.com/search?url=' + enc;
+  if (target) window.open(target, '_blank', 'noopener');
+}
+
+function renderSearch() {
+  var box = q('#searchBox');
+  if (!box) return;
+  var provs = providerList();
+  var chips = provs.map(function (p) {
+    return '<span class="' + (p.has ? 'on' : 'off') + '">' + esc(p.name) + (p.has ? '' : ' · ' + esc(p.why)) + '</span>';
+  }).join('');
+
+  var cells = S.items.map(function (it, i) {
+    return '<button class="cell" onclick="pickImg(' + i + ')">' +
+      '<img src="' + esc(it.thumb) + '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">' +
+      '<span class="pvd">' + esc(it.provider) + '</span></button>';
+  }).join('');
+
+  var status = '';
+  if (S.busy) status = 'بيدوّر في المصادر…';
+  else if (S.from) status = 'النتايج من ' + esc(S.from) + ' · ' + S.items.length + ' صورة';
+  else if (S.msg) status = esc(S.msg);
+  else if (S.tried.length) status = 'مفيش نتايج.';
+
+  var prev = '';
+  if (S.picked !== null && S.items[S.picked]) {
+    var it = S.items[S.picked];
+    prev = '<div class="card">' +
+      '<div class="card-h"><label>الصورة اللي اخترتها</label>' +
+      '<button class="icon-btn" onclick="pickImg(null)" aria-label="قفل"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>' +
+      '<img class="pvw" src="' + esc(it.full) + '" alt="" referrerpolicy="no-referrer">' +
+      '<p class="note" style="margin:8px 0 0">' + esc(it.title || 'بدون عنوان') + ' · ' + esc(it.provider) + '</p>' +
+      '<div class="sheet-acts" style="margin-top:8px">' +
+        '<button class="btn" onclick="addImageJob(\'' + esc(it.full) + '\',\'' + esc(it.provider) + '\')">نزّلها على تليجرام</button>' +
+        '<button class="btn ghost" onclick="reverseOpen(\'google\')">بحث عكسي</button>' +
+      '</div>' +
+      '<p class="note" style="margin:8px 0 0">التحميل بيمشي على نفس الطابور: السيرفر هو اللي بيسحبها وبيبعتلك على تليجرام.</p>' +
+    '</div>';
+  }
+
+  box.innerHTML = prev +
+    '<div class="card">' +
+      '<div class="card-h"><label>بحث بالكلمة</label></div>' +
+      '<div class="srch"><input id="sInput" dir="auto" placeholder="اكتب كلمة… مثال: قط أو Cairo" value="' + esc(S.q) + '">' +
+        '<button class="go" onclick="searchImages()">دوّر</button></div>' +
+      '<div class="prov">' + chips + '</div>' +
+      '<p class="srcline">' + status + '</p>' +
+      (S.tried.length && !S.items.length ? '<p class="srcline">' + S.tried.map(function (t) { return esc(t.name) + (t.ok ? ' (' + t.n + ')' : ' — ' + esc(t.why)); }).join(' · ') + '</p>' : '') +
+      (cells ? '<div class="imgrid">' + cells + '</div>' : '') +
+      '<p class="note" style="margin:8px 0 0">المصغّرات صغيرة عشان الداتا. الصورة بتتحمّل بحجمها الأصلي على السيرفر مش على الموبايل.</p>' +
+    '</div>' +
+    '<div class="card">' +
+      '<div class="card-h"><label>بحث عكسي</label></div>' +
+      '<p class="note" style="margin:0 0 8px">حط لينك صورة، وهنفتحه في محرك بحث عكسي. رفع صورة من الموبايل مباشرة محتاج سيرفر، فبنفتح جوجل لينس للرفع.</p>' +
+      '<label class="fld"><span>لينك الصورة</span><input id="sRev" dir="ltr" placeholder="https://…" value="' + esc(S.rev) + '"></label>' +
+      '<div class="sheet-acts" style="margin-top:4px">' +
+        '<button class="btn ghost" onclick="reverseOpen(\'google\')">جوجل لينس</button>' +
+        '<button class="btn ghost" onclick="reverseOpen(\'yandex\')">يانداكس</button>' +
+      '</div>' +
+      '<div class="sheet-acts" style="margin-top:8px">' +
+        '<button class="btn ghost" onclick="window.open(\'https://lens.google.com/\',\'_blank\',\'noopener\')">ارفع صورة من الموبايل</button>' +
+      '</div>' +
+    '</div>';
+}
+
 /* footer button router */
 function footAction() {
   if (state.view === 'setup') return saveSetup();
@@ -827,3 +1079,4 @@ function boot() {
 }
 
 document.addEventListener('DOMContentLoaded', boot);
+
