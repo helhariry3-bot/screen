@@ -841,7 +841,7 @@ function renderFoot() {
   if (add) {
     var compose = (state.view === 'telegram' || state.view === 'sites');
     add.hidden = !compose;
-    add.className = 'btn ghost' + (compose && (btn.textContent || '').length > 10 ? ' wide' : '');
+    add.className = 'btn ghost';   // العرض على قد النص؛ لو طويل بينزل سطر لوحده لوحده
   }
   if (state.view === 'setup') { btn.textContent = 'حفظ واختبار'; btn.className = 'btn'; sub.textContent = 'التوكن بيتحفظ في المتصفح بس'; return; }
   if (state.view === 'detail') {
