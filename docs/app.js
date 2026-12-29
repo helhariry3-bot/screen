@@ -728,6 +728,15 @@ function saveDraft() { try { localStorage.setItem(DRAFT_LS, JSON.stringify(state
 function clearDraft() { state.draft[draftKey()] = { paste: '', dest: '' }; saveDraft(); }
 function draftLines() { return curDraft().paste.split('\n').map(function (x) { return x.trim(); }).filter(Boolean); }
 
+function onRange(el) {
+  var d = curDraft();
+  var v = String(el.value || '').replace(/[^0-9]/g, '');
+  if (el.id === 'rangeFrom') d.from = v ? parseInt(v, 10) : null;
+  else d.to = v ? parseInt(v, 10) : null;
+  if (d.from && d.to && d.to < d.from) d.to = d.from;
+  saveDraft();
+}
+
 function onDraft(kind, val) {
   var d = curDraft();
   d[kind] = val;
@@ -787,6 +796,12 @@ function renderCompose() {
     '</div>' +
     '<div class="card"><div class="card-h"><label>نوع الملفات</label><span class="hint">نوع واحد لكل لينك</span></div>' +
       '<div class="chips" id="chipsRow">' + chips + '</div></div>' +
+    '<div class="card"><div class="card-h"><label>المدى</label><span class="hint">ترتيب الأحدث: ١ = الأحدث</span></div>' +
+      '<div class="range-row">' +
+        '<label class="fld"><span>من رقم</span><input id="rangeFrom" dir="ltr" inputmode="numeric" placeholder="١" value="' + esc(String(d.from || '')) + '" oninput="onRange(this)"></label>' +
+        '<label class="fld"><span>لرقم</span><input id="rangeTo" dir="ltr" inputmode="numeric" placeholder="الآخر" value="' + esc(String(d.to || '')) + '" oninput="onRange(this)"></label>' +
+      '</div>' +
+      '<p class="note" style="margin:6px 0 0">سيبتها فاضية = الكل. حطّيت رقم واحد بس = من الرقم ده لآخره.</p></div>' +
     '<div class="card"><div class="card-h"><label>الوجهة</label></div>' + destField + '</div>' +
     sourcesHtml;
 
