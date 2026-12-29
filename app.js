@@ -887,6 +887,7 @@ function renderQueue() {
         (failed
           ? '<button class="btn sm" onclick="act(\'' + esc(l.id) + '\',\'retry\')">إعادة المحاولة</button>'
           : '<button class="btn sm ghost" onclick="act(\'' + esc(l.id) + '\',\'first\')">قدّم</button>') +
+        '<button class="btn sm ghost" onclick="previewUrl(\'' + esc(String(l.url || '').replace(/'/g, '')) + '\')">معاينة</button>' +
         '<button class="btn sm ghost" onclick="act(\'' + esc(l.id) + '\',\'remove\')">شيل</button>' +
         '<button class="dest" onclick="openDest(\'' + esc(l.id) + '\')">' + (dname ? 'الوجهة: ' + esc(dname) : 'اختار الوجهة') + ' ▾</button>' +
       '</div>' +
@@ -1515,23 +1516,62 @@ async function dispatchPreview(item, scan) {
   throw ghError(r, body);
 }
 
-async function startPreview() {
-  if (!configured()) { openSetup(); return; }
-  var lines = draftLines();
-  if (!lines.length) { toast('مفيش لينكات في الصندوق'); return; }
-  var bad = lines.filter(function (u) { return !/^https?:\/\//i.test(u); });
-  if (bad.length) { toast('فيه سطر مش لينك: ' + bad[0].slice(0, 30)); return; }
+/* السطر اللي عليه المؤشر جوه خانة اللينكات (0 لو مفيش مؤشر على سطر فيه لينك) */
+function cursorLineIdx() {
+  var ta = q('#pasteBox');
+  var raw = ta && typeof ta.value === 'string' ? ta.value.split('\n') : [];
+  if (!ta || !raw.length) return 0;
+  var pos = (typeof ta.selectionStart === 'number') ? ta.selectionStart : 0;
+  var upto = ta.value.slice(0, pos).split('\n').length - 1;
+  var n = 0, target = 0;
+  for (var i = 0; i < raw.length; i++) {
+    if (raw[i].trim()) { if (i === upto) target = n; n++; }
+  }
+  return target;
+}
 
+async function runPreviewFor(urls, one) {
   stopPreviewTimers();
   P.busy = true; P.err = null; P.done = false; P.t0 = Date.now(); P.mode = pvCfg().worker ? 'worker' : 'actions';
-  P.items = lines.map(function (u) { return { id: previewRequestId(), url: u, state: 'pending', data: null, error: null }; });
-  pushNav();
-  state.view = 'preview';
+  P.one = one || null;
+  P.items = urls.map(function (u) { return { id: previewRequestId(), url: u, state: 'pending', data: null, error: null }; });
   render();
   P.ticker = setInterval(function () { if (state.view === 'preview') renderPreviewStatus(); }, 1000);
-
   if (P.mode === 'worker') { await runWorkerPreviews(); }
   else { await runActionsPreviews(); }
+}
+
+/* معاينة سطر واحد. onlyIdx فاضي = السطر اللي عليه المؤشر. */
+async function startPreview(onlyIdx, noPush) {
+  if (!configured()) { openSetup(); return; }
+  var all = draftLines();
+  if (!all.length) { toast('مفيش لينكات في الصندوق'); return; }
+  var bad = all.filter(function (u) { return !/^https?:\/\//i.test(u); });
+  if (bad.length) { toast('فيه سطر مش لينك: ' + bad[0].slice(0, 30)); return; }
+
+  var idx = (typeof onlyIdx === 'number') ? onlyIdx : cursorLineIdx();
+  if (idx < 0 || idx >= all.length) idx = 0;
+  var one = all.length > 1 ? { idx: idx, total: all.length } : null;
+  if (!noPush) pushNav();
+  state.view = 'preview';
+  await runPreviewFor([all[idx]], one);
+}
+
+/* أسهم التنقّل بين اللينكات في شاشة المعاينة */
+function pvStep(d) {
+  if (!P.one) return;
+  var n = P.one.total;
+  var i = (P.one.idx + d + n) % n;
+  startPreview(i, true);
+}
+
+/* معاينة لينك واحد من الطابور */
+async function previewUrl(url) {
+  if (!configured()) { openSetup(); return; }
+  if (!url) { toast('اللينك مش موجود'); return; }
+  pushNav();
+  state.view = 'preview';
+  await runPreviewFor([url], null);
 }
 
 async function runWorkerPreviews() {
@@ -1814,7 +1854,14 @@ function renderPreview() {
   var box = q('#previewBox');
   if (!box) return;
   if (state.pvDetail != null) { renderPvDetail(box); return; }
-  var head = '<div class="card">' +
+  var oneBar = (P.one && P.one.total > 1)
+    ? '<div class="card pvone"><div class="pvone-row">' +
+        '<button class="btn sm ghost" onclick="pvStep(-1)">‹ السطر اللي قبله</button>' +
+        '<b>معاينة السطر ' + (P.one.idx + 1) + ' من ' + P.one.total + '</b>' +
+        '<button class="btn sm ghost" onclick="pvStep(1)">السطر اللي بعده ›</button>' +
+      '</div></div>'
+    : '';
+  var head = oneBar + '<div class="card">' +
     '<div class="card-h"><label>معاينة قبل التنزيل</label><span class="hint">' + (P.mode === 'worker' ? 'فورية (Worker)' : 'عبر GitHub Actions') + '</span></div>' +
     '<p class="srcline" id="pvClock">' + pvClockText() + '</p>' +
     '<p class="note" style="margin:6px 0 0">المعاينة بتقرا الصفحة وبتعدّ اللي فيها. مفيش أي ملف بيتنزّل، ومفيش حاجة بتدخل الطابور قبل ما توافق.</p>' +
