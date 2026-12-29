@@ -88,7 +88,10 @@ textarea:focus{outline:2px solid #bcd8f8;background:#fff}
 
 /* footer */
 .foot{position:absolute;inset:auto 0 0 0;padding:10px 14px 14px;background:linear-gradient(180deg,rgba(238,242,246,0),#eef2f6 28%);}
-.foot .btn{width:100%;height:56px}
+.foot-row{display:flex;flex-wrap:wrap;gap:8px}
+.foot .btn{flex:0 1 auto;width:auto;height:56px;padding:0 22px;min-width:130px}
+.foot .btn.wide{flex:1 1 100%}
+.foot .btn[hidden]{display:none}
 .btn{height:52px;border-radius:14px;border:0;background:var(--pri);color:#fff;font-family:inherit;font-size:17px;font-weight:700;cursor:pointer;box-shadow:0 6px 16px rgba(11,107,203,.25)}
 .btn.ghost{background:#fff;border:1px solid #d7dee7;color:#2b3542;box-shadow:none}
 .btn.sm{height:44px;font-size:15px;padding:0 16px;border-radius:11px;width:auto;flex:0 0 auto;box-shadow:none}
@@ -311,7 +314,10 @@ body.busy{opacity:.75}
   </main>
 
   <div class="foot">
-    <button class="btn" id="footBtn">أضف للطابور</button>
+    <div class="foot-row">
+      <button class="btn" id="footBtn">معاينة</button>
+      <button class="btn ghost" id="footAdd">أضف للطابور</button>
+    </div>
     <div class="sub" id="footSub"></div>
   </div>
 
