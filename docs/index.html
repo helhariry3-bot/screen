@@ -28,9 +28,9 @@ body{background:var(--bg);font-family:'Cairo','Noto Sans Arabic',system-ui,sans-
 .qbtn b{background:#0b6bcb;color:#fff;border-radius:8px;font-size:14px;padding:2px 8px;font-weight:700}
 
 /* tabs */
-.tabs{flex:0 0 auto;display:flex;gap:10px;padding:12px 14px 8px}
-.tab{flex:1;height:52px;border-radius:13px;border:1px solid #dde4ec;background:#fff;font-family:inherit;font-size:16px;font-weight:700;color:#5a6672;display:flex;align-items:center;justify-content:center;gap:7px;cursor:pointer}
-.tab svg{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.tabs{flex:0 0 auto;display:flex;gap:7px;padding:12px 10px 8px}
+.tab{flex:1;min-width:0;height:50px;border-radius:13px;border:1px solid #dde4ec;background:#fff;font-family:inherit;font-size:15px;font-weight:700;white-space:nowrap;color:#5a6672;display:flex;align-items:center;justify-content:center;gap:7px;cursor:pointer}
+.tab svg{width:17px;height:17px;flex:0 0 auto;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .tab.active{background:var(--pri);border-color:var(--pri);color:#fff;box-shadow:0 5px 14px rgba(11,107,203,.28)}
 
 /* scroll */
@@ -274,6 +274,10 @@ body.busy{opacity:.75}
       <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>
       صور
     </button>
+    <button class="tab" data-tab="filters" onclick="setTab('filters')">
+      <svg viewBox="0 0 24 24"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></svg>
+      الفلاتر
+    </button>
   </nav>
 
   <main class="scroll" id="scroll">
@@ -287,6 +291,7 @@ body.busy{opacity:.75}
     <section class="view" id="view-detail"><div id="detailBox"></div></section>
     <section class="view" id="view-search"><div id="searchBox"></div></section>
     <section class="view" id="view-preview"><div id="previewBox"></div></section>
+    <section class="view" id="view-filters"><div id="filtersBox"></div></section>
   </main>
 
   <div class="foot">
