@@ -17,21 +17,28 @@ body{background:var(--bg);font-family:'Cairo','Noto Sans Arabic',system-ui,sans-
 .app{width:430px;height:932px;background:var(--bg);display:flex;flex-direction:column;position:relative;overflow:hidden;margin:0 auto}
 
 /* header */
-.hdr{flex:0 0 auto;height:calc(70px + env(safe-area-inset-top, 0px));background:#fff;display:flex;align-items:center;gap:8px;padding:calc(env(safe-area-inset-top, 0px) + 6px) 10px 6px;border-bottom:1px solid var(--line)}
+.hdr{flex:0 0 auto;min-height:calc(62px + env(safe-area-inset-top, 0px));background:#fff;display:flex;align-items:center;gap:8px;padding:calc(env(safe-area-inset-top, 0px) + 8px) 10px 8px;border-bottom:1px solid var(--line)}
 .icon-btn{width:46px;height:46px;border-radius:11px;border:1px solid var(--line);background:#fff;display:grid;place-items:center;padding:0;flex:0 0 auto;cursor:pointer}
 .icon-btn svg{width:22px;height:22px;stroke:#26313d;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .hdr-t{flex:1 1 auto;min-width:0}
-.hdr-t h1{margin:0;font-size:19px;font-weight:700;line-height:1.5;padding-top:1px}
-.hdr-t .sub{display:block;font-size:13.5px;color:var(--muted);margin-top:-1px}
+.hdr-t h1{margin:0;font-size:18px;font-weight:700;line-height:1.3}
+.hdr-t .sub{display:block;font-size:12.5px;line-height:1.35;color:var(--muted);margin-top:1px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .qbtn{flex:0 0 auto;height:46px;border-radius:11px;border:1px solid #cfe1f7;background:#eaf3fe;color:#0b5aa8;font-family:inherit;font-size:15px;font-weight:700;padding:0 14px;display:flex;align-items:center;gap:7px;cursor:pointer}
 .qbtn svg{width:18px;height:18px;stroke:#0b5aa8;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .qbtn b{background:#0b6bcb;color:#fff;border-radius:8px;font-size:14px;padding:2px 8px;font-weight:700}
 
 /* tabs */
-.tabs{flex:0 0 auto;display:flex;gap:7px;padding:12px 10px 8px}
-.tab{flex:1;min-width:0;height:50px;border-radius:13px;border:1px solid #dde4ec;background:#fff;font-family:inherit;font-size:14px;font-weight:700;white-space:nowrap;color:#5a6672;display:flex;align-items:center;justify-content:center;gap:7px;cursor:pointer}
-.tab svg{width:16px;height:16px;flex:0 0 auto;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.tabs{flex:0 0 auto;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;padding:10px 8px 8px}
+.tab{min-width:0;height:46px;border-radius:12px;border:1px solid #dde4ec;background:#fff;font-family:inherit;font-size:12.5px;font-weight:700;white-space:nowrap;overflow:hidden;color:#5a6672;display:flex;align-items:center;justify-content:center;gap:5px;padding:0 4px;cursor:pointer}
+.tab span{overflow:hidden;text-overflow:ellipsis}
+.tab svg{width:15px;height:15px;flex:0 0 auto;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .tab.active{background:var(--pri);border-color:var(--pri);color:#fff;box-shadow:0 5px 14px rgba(11,107,203,.28)}
+
+/* شريط معاينة سطر واحد */
+.pvone{padding:10px 12px}
+.pvone-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.pvone-row b{font-size:13.5px;color:#0b5aa8;white-space:nowrap}
+.pvone-row .btn.sm{flex:0 0 auto;font-size:12.5px;padding:8px 10px}
 
 /* scroll */
 .scroll{flex:1 1 auto;overflow-y:auto;padding:6px 14px 0;padding-bottom:calc(150px + env(safe-area-inset-bottom,0px));scrollbar-width:none}
@@ -322,7 +329,7 @@ body.busy{opacity:.75}
 
   <div class="toast" id="toast"></div>
 </div>
-<script src="app.js"></script>
+<script src="app.js?v=20261229c"></script>
 </body>
 </html>
 
