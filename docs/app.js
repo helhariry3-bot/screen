@@ -10,7 +10,9 @@ var DEFAULT_CFG = {
   repo: 'helhariry3-bot/tg-copy',
   path: 'queue.json',
   branch: 'main',
-  token: ''
+  token: '',
+  previewWorker: '',
+  previewPath: 'preview.json'
 };
 
 var cfg = loadCfg();
@@ -280,7 +282,7 @@ function destinationName(l) {
 
 /* ---------- rendering ---------- */
 function render() {
-  q('#hdrTitle').textContent = state.view === 'queue' ? 'الطابور' : (state.view === 'detail' ? 'تفاصيل اللينك' : (state.view === 'setup' ? 'الإعداد' : (state.view === 'search' ? 'بحث صور' : 'روابط')));
+  q('#hdrTitle').textContent = state.view === 'queue' ? 'الطابور' : (state.view === 'detail' ? 'تفاصيل اللينك' : (state.view === 'setup' ? 'الإعداد' : (state.view === 'search' ? 'بحث صور' : (state.view === 'preview' ? 'معاينة' : 'روابط'))));
   var sub = '';
   if (state.view === 'queue') {
     var rs = runState();
@@ -288,11 +290,12 @@ function render() {
   }
   if (state.view === 'detail') sub = 'من الطابور';
   if (state.view === 'search') sub = 'دوّر بكلمة أو بالصورة، ونزّل على تليجرام';
+  if (state.view === 'preview') sub = 'شوف اللي هينزل قبل ما تدخّله الطابور';
   if (state.view === 'telegram' || state.view === 'sites') sub = state.view === 'telegram' ? 'الصق اللينك، اختار النوع، دخّل الطابور' : 'أي لينك من بره';
   q('#hdrSub').textContent = sub;
 
   var isSub = (state.view === 'queue' || state.view === 'detail' || state.view === 'setup');
-  var hideFoot = (state.view === 'setup' || state.view === 'search');
+  var hideFoot = (state.view === 'setup' || state.view === 'search' || state.view === 'preview');
   if (q('#footBtn')) q('#footBtn').style.display = hideFoot ? 'none' : 'block';
   if (q('#footSub')) q('#footSub').style.display = hideFoot ? 'none' : 'block';
   q('#qbtn').style.display = (isSub || !configured()) ? 'none' : 'flex';
@@ -309,10 +312,19 @@ function render() {
   if (state.view === 'queue') renderQueue();
   if (state.view === 'detail') renderDetail();
   if (state.view === 'setup') renderSetup();
+  if (state.view === 'preview') renderPreview();
   if (state.view === 'search') renderSearch();
   renderFoot();
 }
 
+
+function savePvCfg() {
+  cfg.previewWorker = (q('#cfgPvWorker') ? q('#cfgPvWorker').value.trim() : '');
+  cfg.previewPath = (q('#cfgPvPath') ? q('#cfgPvPath').value.trim() : 'preview.json') || 'preview.json';
+  saveCfg();
+  toast('إعداد المعاينة اتحفظ');
+  renderSetup();
+}
 
 function saveImgKeys() {
   var k = imgKeys();
@@ -352,6 +364,13 @@ function renderSetup() {
       '<label class="fld"><span>Openverse client id</span><input id="kOvId" dir="ltr" placeholder="اختياري" value="' + esc(imgKeys().openverseId || '') + '"></label>' +
       '<label class="fld"><span>Openverse client secret</span><input id="kOvSecret" dir="ltr" type="password" placeholder="اختياري" value="' + esc(imgKeys().openverseSecret || '') + '"></label>' +
       '<div class="sheet-acts" style="margin-top:4px"><button class="btn ghost" onclick="saveImgKeys()">حفظ المفاتيح</button></div>' +
+    '</div>' +
+    '<div class="card">' +
+      '<div class="card-h"><label>المعاينة</label></div>' +
+      '<p class="note" style="margin:0 0 10px">سايبها فاضية = المعاينة بتمشي على GitHub Actions (أبطأ، بس من غير أي إعداد). لو حطيت رابط Worker بتبقى فورية.</p>' +
+      '<label class="fld"><span>رابط الـWorker (اختياري)</span><input id="cfgPvWorker" dir="ltr" placeholder="https://preview.xxx.workers.dev" value="' + esc(cfg.previewWorker || '') + '"></label>' +
+      '<label class="fld"><span>مسار ملف المعاينة</span><input id="cfgPvPath" dir="ltr" value="' + esc(cfg.previewPath || 'preview.json') + '"></label>' +
+      '<div class="sheet-acts" style="margin-top:4px"><button class="btn ghost" onclick="savePvCfg()">حفظ إعداد المعاينة</button></div>' +
     '</div>';
 }
 
@@ -465,6 +484,14 @@ function renderFoot() {
     btn.textContent = doneCount ? ('امسح اللي خلص (' + doneCount + ')') : 'مفيش حاجة خلصت';
     btn.className = 'btn ghost';
     sub.textContent = 'المسح بيشيل السطور من الطابور، مش بيمسح الملفات';
+    return;
+  }
+  if (state.view === 'sites') {
+    btn.textContent = 'اعرض المعاينة';
+    btn.className = 'btn';
+    var nw = q('#pasteBox') ? q('#pasteBox').value.split('\n').filter(function (x) { return x.trim(); }).length : 0;
+    var tw = state.types.web;
+    sub.textContent = nw + (nw === 1 ? ' لينك' : ' لينكات') + ' · نوع: ' + (tw.length ? tw.map(function (x) { return typeLabel(x); }).join(' · ') : 'مش محدد') + ' · معاينة الأول';
     return;
   }
   btn.textContent = 'أضف للطابور';
@@ -1054,11 +1081,263 @@ function renderSearch() {
     '</div>';
 }
 
+
+/* ---------- معاينة قبل التنزيل (تاب مواقع) ----------
+   مسار ١: Worker URL في الإعداد ← رد فوري.
+   مسار ٢: dispatch لـworkflow اسمه preview، والسيرفر يكتب preview.json، والصفحة بتعمل poll.
+   مفيش أي كتابة في الطابور قبل ما المستخدم يوافق. */
+var P = { busy: false, items: [], err: null, t0: 0, timer: null, ticker: null, mode: null, done: false };
+
+function pvCfg() { return { worker: (cfg.previewWorker || '').replace(/\/$/, ''), path: cfg.previewPath || 'preview.json' }; }
+
+function stopPreviewTimers() {
+  if (P.timer) { clearInterval(P.timer); P.timer = null; }
+  if (P.ticker) { clearInterval(P.ticker); P.ticker = null; }
+}
+
+function previewRequestId() { return 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+
+async function readPreviewFile() {
+  var url = cfg.api + '/repos/' + cfg.repo + '/contents/' + pvCfg().path.split('/').map(encodeURIComponent).join('/') + '?ref=' + encodeURIComponent(cfg.branch) + '&t=' + Date.now();
+  var r = await fetch(url, { headers: ghHeaders(), cache: 'no-store' });
+  if (r.status === 404) return { items: [] };
+  var body = await r.json().catch(function () { return null; });
+  if (!r.ok) throw ghError(r, body);
+  if (!body || !body.content) return { items: [] };
+  var txt = atob(body.content.replace(/\s/g, ''));
+  try { return JSON.parse(txt); } catch (e) { return { items: [] }; }
+}
+
+async function dispatchPreview(item) {
+  var r = await fetch(cfg.api + '/repos/' + cfg.repo + '/dispatches', {
+    method: 'POST',
+    headers: Object.assign({ 'Content-Type': 'application/json' }, ghHeaders()),
+    body: JSON.stringify({
+      event_type: 'preview',
+      client_payload: {
+        request_id: item.id,
+        url: item.url,
+        source: sourceOf(item.url),          // telegram | web
+        needs_session: /(^|\.)t\.me$|(^|\.)telegram\.me$/i.test(hostOf(item.url)), // القنوات المحمية بتتقرا بجلسة تليجرام
+        requested_at: new Date().toISOString()
+      }
+    })
+  });
+  if (r.status === 204 || r.ok) return true;
+  var body = await r.json().catch(function () { return null; });
+  throw ghError(r, body);
+}
+
+async function startPreview() {
+  if (!configured()) { openSetup(); return; }
+  var ta = q('#pasteBox');
+  var lines = (ta ? ta.value : '').split('\n').map(function (x) { return x.trim(); }).filter(Boolean);
+  if (!lines.length) { toast('مفيش لينكات في الصندوق'); return; }
+  var bad = lines.filter(function (u) { return !/^https?:\/\//i.test(u); });
+  if (bad.length) { toast('فيه سطر مش لينك: ' + bad[0].slice(0, 30)); return; }
+
+  stopPreviewTimers();
+  P.busy = true; P.err = null; P.done = false; P.t0 = Date.now(); P.mode = pvCfg().worker ? 'worker' : 'actions';
+  P.items = lines.map(function (u) { return { id: previewRequestId(), url: u, state: 'pending', data: null, error: null }; });
+  state.view = 'preview';
+  render();
+  P.ticker = setInterval(function () { if (state.view === 'preview') renderPreviewStatus(); }, 1000);
+
+  if (P.mode === 'worker') { await runWorkerPreviews(); }
+  else { await runActionsPreviews(); }
+}
+
+async function runWorkerPreviews() {
+  var base = pvCfg().worker;
+  for (var i = 0; i < P.items.length; i++) {
+    var it = P.items[i];
+    it.state = 'running'; render();
+    try {
+      var r = await fetch(base + '/preview?url=' + encodeURIComponent(it.url), { cache: 'no-store' });
+      var j = await r.json();
+      if (!r.ok || j.error) throw { text: (j && j.message) || (j && j.error) || ('رد ' + r.status) };
+      it.data = j; it.state = 'done';
+    } catch (e) { it.state = 'failed'; it.error = (e && e.text) || 'المعاينة فشلت'; }
+    render();
+  }
+  P.busy = false; P.done = true; stopPreviewTimers(); render();
+}
+
+async function runActionsPreviews() {
+  // 1) اطلب معاينة لكل لينك
+  for (var i = 0; i < P.items.length; i++) {
+    try { await dispatchPreview(P.items[i]); P.items[i].state = 'queued'; }
+    catch (e) { P.items[i].state = 'failed'; P.items[i].error = (e && e.text) || 'الطلب مشتغلش'; }
+  }
+  render();
+
+  // 2) poll على preview.json
+  var deadline = Date.now() + 150000;
+  P.timer = setInterval(async function () {
+    if (Date.now() > deadline) {
+      stopPreviewTimers();
+      P.items.forEach(function (it) { if (it.state !== 'done') { it.state = 'failed'; it.error = it.error || 'المعاينة خدت وقت أطول من المتوقع'; } });
+      P.busy = false; P.done = true; render(); return;
+    }
+    var doc;
+    try { doc = await readPreviewFile(); } catch (e) { P.err = e.text || 'مش قادر أقرأ ملف المعاينة'; render(); return; }
+    var items = (doc && doc.items) || [];
+    var changed = false;
+    P.items.forEach(function (it) {
+      if (it.state === 'done' || it.state === 'failed') return;
+      var hit = items.filter(function (x) { return x.request_id === it.id; })[0] ||
+        items.filter(function (x) { return x.url === it.url; }).sort(function (a, b) { return (b.seq || 0) - (a.seq || 0); })[0];
+      if (!hit) return;
+      if (hit.state === 'done') { it.data = hit; it.state = 'done'; changed = true; }
+      else if (hit.state === 'failed') { it.state = 'failed'; it.error = hit.error || 'المعاينة فشلت'; changed = true; }
+      else if (hit.state === 'running' && it.state !== 'running') { it.state = 'running'; changed = true; }
+    });
+    if (changed) render();
+    var allDone = P.items.every(function (it) { return it.state === 'done' || it.state === 'failed'; });
+    if (allDone) { stopPreviewTimers(); P.busy = false; P.done = true; render(); }
+  }, 3000);
+}
+
+function pvElapsed() {
+  if (!P.t0) return 0;
+  return Math.max(0, Math.round((Date.now() - P.t0) / 1000));
+}
+
+function pvCounts(d) {
+  var c = (d && d.counts) || {};
+  return [
+    ['صور', c.images], ['فيديو', c.videos], ['PDF', c.pdfs], ['صوت', c.audio]
+  ];
+}
+
+function renderPreviewStatus() {
+  var el = q('#pvClock');
+  if (!el) return;
+  el.textContent = P.busy ? ('بيحضر… ' + pvElapsed() + ' ثانية') : (P.done ? ('خلص في ' + pvElapsed() + ' ثانية') : '');
+}
+
+function renderPreview() {
+  var box = q('#previewBox');
+  if (!box) return;
+  var head = '<div class="card">' +
+    '<div class="card-h"><label>معاينة قبل التنزيل</label><span class="hint">' + (P.mode === 'worker' ? 'فورية (Worker)' : 'عبر GitHub Actions') + '</span></div>' +
+    '<p class="srcline" id="pvClock">' + (P.busy ? ('بيحضر… ' + pvElapsed() + ' ثانية') : (P.done ? ('خلص في ' + pvElapsed() + ' ثانية') : '')) + '</p>' +
+    '<p class="note" style="margin:6px 0 0">المعاينة بتقرا الصفحة وبتعدّ اللي فيها. مفيش أي ملف بيتنزّل، ومفيش حاجة بتدخل الطابور قبل ما توافق.</p>' +
+    (P.err ? '<p class="note" style="color:#8f2318;margin:8px 0 0">' + esc(P.err) + '</p>' : '') +
+  '</div>';
+
+  var rows = P.items.map(function (it, idx) {
+    var d = it.data || {};
+    var via = (it.data && (it.data.via || it.data.source_path)) || null;
+    var stateTxt = it.state === 'done' ? ('جاهزة' + (via === 'session' ? ' · بجلسة تليجرام' : (via === 'http' ? ' · قراءة عادية' : ''))) : it.state === 'failed' ? 'فشلت' : it.state === 'running' ? 'بيحضر' : 'في الانتظار';
+    var cls = it.state === 'done' ? 'up' : it.state === 'failed' ? 'fail' : 'wait';
+    var counts = it.state === 'done' ? pvCounts(d).map(function (c) {
+      return '<span class="ct">' + c[0] + ' ' + (num(c[1]) == null ? '—' : num(c[1])) + '</span>';
+    }).join('') : '';
+    var thumbs = (d.thumbs || []).map(function (t, i) {
+      return '<button class="cell" onclick="pvPick(' + idx + ',' + i + ')"><img src="' + esc(t) + '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"></button>';
+    }).join('');
+    var vids = (d.videos || []).filter(function (v) { return v && v.url; }).slice(0, 3).map(function (v) {
+      var meta = [];
+      if (v.duration) meta.push('مدة ' + Math.round(v.duration) + ' ث');
+      if (v.size) meta.push(fmtSize(v.size));
+      if (!meta.length) meta.push('الحجم والمدة مش متاحين');
+      var vn = String(v.title || shortUrl(v.url)).replace(/^File:/, '');
+      return '<p class="srcline">فيديو: ' + esc(vn) + ' · ' + esc(meta.join(' · ')) + '</p>';
+    }).join('');
+    return '<div class="card">' +
+      '<div class="job-top"><span class="tico">' + typeIcon(idx === 0 ? state.types.web[0] : state.types.web[0]) + '</span>' +
+        '<div class="job-main"><b>' + esc(shortUrl(it.url)) + '</b><span class="url">' + esc(it.url) + '</span></div>' +
+        '<span class="st ' + cls + '">' + stateTxt + '</span></div>' +
+      (it.state === 'done'
+        ? (d.title ? '<p class="note" style="margin:2px 0 8px">' + esc(d.title) + '</p>' : '') +
+          '<div class="cnts" style="margin:6px 0">' + counts + '</div>' +
+          vids +
+          (thumbs ? '<div class="imgrid">' + thumbs + '</div>' : '<p class="srcline">مفيش صور مصغّرة في الصفحة دي.</p>') +
+          (d.note ? '<p class="note" style="margin:8px 0 0">' + esc(d.note) + '</p>' : '')
+        : (it.error ? '<p class="err">السبب: ' + esc(it.error) + '</p>' : '<p class="srcline">مستني رد السيرفر…</p>')) +
+    '</div>';
+  }).join('');
+
+  var anyDone = P.items.some(function (it) { return it.state === 'done'; });
+  var acts = '<div class="sheet-acts" style="margin-top:10px">' +
+    (anyDone ? '<button class="btn" onclick="approvePreview()">دخّل الطابور</button>' : '') +
+    '<button class="btn ghost" onclick="cancelPreview()">إلغاء</button></div>';
+
+  box.innerHTML = head + rows + acts;
+}
+
+function pvPick(idx, i) {
+  var it = P.items[idx];
+  if (!it || !it.data || !it.data.thumbs) return;
+  var url = it.data.thumbs[i];
+  if (!url) return;
+  window.open('https://lens.google.com/uploadbyurl?url=' + encodeURIComponent(url), '_blank', 'noopener');
+}
+
+async function approvePreview() {
+  var ready = P.items.filter(function (it) { return it.state === 'done'; });
+  if (!ready.length) { toast('مفيش معاينة جاهزة'); return; }
+  var type = state.types.web[0] || null;
+  var destEl = q('#destInput');
+  var dest = destEl ? destEl.value.trim() : '';
+  busy(true);
+  var addedIds = [], dup = 0;
+  try {
+    await writeQueue(function (doc) {
+      doc.jobs = doc.jobs || [];
+      var seq = isNum(doc.seq) ? doc.seq : 0;
+      ready.forEach(function (it) {
+        var exists = doc.jobs.some(function (j) {
+          var d = (j.detail && typeof j.detail === 'object') ? j.detail : {};
+          return j.url === it.url && (j.target || d.destination || 'me') === (dest || 'me') && j.state !== 'failed';
+        });
+        if (exists) { dup++; return; }
+        seq += 1;
+        var id = 'j' + seq;
+        doc.jobs.push({
+          id: id, seq: seq, url: it.url, size: null, quality: null,
+          state: 'queued', attempts: 0, executor: null, error_class: null,
+          created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+          run_url: null, type: type, target: dest || 'me',
+          detail: { type: type, destination: dest || null, source: sourceOf(it.url), preview: { counts: (it.data && it.data.counts) || null, title: (it.data && it.data.title) || null } }
+        });
+        addedIds.push(id);
+      });
+      doc.seq = seq;
+      doc.updated_at = Math.floor(Date.now() / 1000);
+      return doc;
+    }, 'queue: add previewed links from mini app');
+    var dispatched = 0;
+    if (addedIds.length && !paused()) {
+      for (var i = 0; i < addedIds.length; i++) {
+        try { await dispatch(addedIds[i]); dispatched++; }
+        catch (e) { toast('اتضاف، بس التشغيل مشتغلش: ' + (e.text || 'خطأ')); break; }
+      }
+    }
+    if (dest) rememberDest(dest);
+    await load(false);
+    stopPreviewTimers();
+    state.view = 'queue';
+    render();
+    toast(addedIds.length + ' لينك دخل الطابور' + (dup ? ' · ' + dup + ' كانوا موجودين' : '') + (addedIds.length ? (dispatched ? ' · التشغيل اتنادى' : ' · مستني التشغيل') : ''));
+  } catch (e) { state.error = e; render(); toast(e.text || 'حصل خطأ'); }
+  finally { busy(false); }
+}
+
+function cancelPreview() {
+  stopPreviewTimers();
+  P.busy = false; P.done = false; P.items = []; P.err = null; P.t0 = 0;
+  state.view = 'sites';
+  render();
+}
+
 /* footer button router */
 function footAction() {
   if (state.view === 'setup') return saveSetup();
   if (state.view === 'detail') { state.view = 'queue'; return render(); }
   if (state.view === 'queue') return clearDone();
+  if (state.view === 'sites') return startPreview();
   return addLinks();
 }
 
