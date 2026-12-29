@@ -29,8 +29,8 @@ body{background:var(--bg);font-family:'Cairo','Noto Sans Arabic',system-ui,sans-
 
 /* tabs */
 .tabs{flex:0 0 auto;display:flex;gap:7px;padding:12px 10px 8px}
-.tab{flex:1;min-width:0;height:50px;border-radius:13px;border:1px solid #dde4ec;background:#fff;font-family:inherit;font-size:15px;font-weight:700;white-space:nowrap;color:#5a6672;display:flex;align-items:center;justify-content:center;gap:7px;cursor:pointer}
-.tab svg{width:17px;height:17px;flex:0 0 auto;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.tab{flex:1;min-width:0;height:50px;border-radius:13px;border:1px solid #dde4ec;background:#fff;font-family:inherit;font-size:14px;font-weight:700;white-space:nowrap;color:#5a6672;display:flex;align-items:center;justify-content:center;gap:7px;cursor:pointer}
+.tab svg{width:16px;height:16px;flex:0 0 auto;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .tab.active{background:var(--pri);border-color:var(--pri);color:#fff;box-shadow:0 5px 14px rgba(11,107,203,.28)}
 
 /* scroll */
@@ -278,6 +278,10 @@ body.busy{opacity:.75}
       <svg viewBox="0 0 24 24"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></svg>
       الفلاتر
     </button>
+    <button class="tab" data-tab="ledger" onclick="setTab('ledger')">
+      <svg viewBox="0 0 24 24"><path d="M5 4h14v16H5z"/><path d="M9 8h6M9 12h6M9 16h4"/></svg>
+      السجل
+    </button>
   </nav>
 
   <main class="scroll" id="scroll">
@@ -292,6 +296,7 @@ body.busy{opacity:.75}
     <section class="view" id="view-search"><div id="searchBox"></div></section>
     <section class="view" id="view-preview"><div id="previewBox"></div></section>
     <section class="view" id="view-filters"><div id="filtersBox"></div></section>
+    <section class="view" id="view-ledger"><div id="ledgerBox"></div></section>
   </main>
 
   <div class="foot">
