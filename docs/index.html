@@ -282,6 +282,18 @@ summary{cursor:pointer;min-height:48px;display:flex;align-items:center;font-weig
 .run-item{border-top:1px solid #eef2f7;padding:10px 0 0;margin-top:10px}
 #fixedSources .job-main b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap!important}
 #fixedSources .job-main .url{direction:rtl}
+
+/* v3h: الطابور كارت واحد + صفوف تتفتح */
+.qcard{padding:4px 12px}
+.qrow{border-bottom:1px solid #eef2f6}
+.qrow:last-child{border-bottom:0}
+.qrow>summary{list-style:none;display:flex;align-items:center;gap:8px;padding:11px 0;cursor:pointer}
+.qrow>summary::-webkit-details-marker{display:none}
+.qrow>summary .qurl{flex:1;font-size:13px;direction:ltr;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#233040}
+.qbody{padding:0 0 12px}
+.qfail>summary .qurl{color:#8f2318}
+/* v3h: زرار الحفظ فوق في رأس الشيت */
+.sheet-h .mini{margin-inline-start:auto}
 </style>
 </head>
 <body>
@@ -352,13 +364,13 @@ summary{cursor:pointer;min-height:48px;display:flex;align-items:center;font-weig
     <div class="sheet">
       <div class="grab"></div>
       <div class="sheet-h"><b>الوجهة</b>
+        <button class="mini pri" onclick="saveDest()">حفظ</button>
         <button class="icon-btn" onclick="closeDest()" aria-label="قفل"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       </div>
       <p class="note" style="margin:-6px 0 10px">اللينك ده هيروح على الوجهة اللي تختارها.</p>
       <ul class="dest-list" id="destSheetList"></ul>
       <label class="fld" style="margin-top:10px"><span>أو اكتب وجهة جديدة</span><input id="destInput2" dir="auto" placeholder="اسم القناة أو المجموعة"></label>
       <div class="sheet-acts" style="margin-top:6px">
-        <button class="btn" onclick="saveDest()">حفظ</button>
         <button class="btn ghost" onclick="closeDest()">إلغاء</button>
       </div>
     </div>
@@ -368,6 +380,7 @@ summary{cursor:pointer;min-height:48px;display:flex;align-items:center;font-weig
     <div class="sheet">
       <div class="grab"></div>
       <div class="sheet-h"><b id="srcTitle">إعداد المصدر</b>
+        <button class="mini pri" onclick="saveSrc()">حفظ</button>
         <button class="icon-btn" onclick="closeSrc()" aria-label="قفل"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       </div>
       <label class="fld"><span>الوجهة (آيدي أو @اسم أو لينك دعوة)</span>
@@ -390,7 +403,6 @@ summary{cursor:pointer;min-height:48px;display:flex;align-items:center;font-weig
       </div>
       <label class="fld"><span>عدد الملفات في الدورة</span><input id="srcPerRun" dir="ltr" inputmode="numeric"></label>
       <div class="sheet-acts" style="margin-top:6px">
-        <button class="btn" onclick="saveSrc()">حفظ</button>
         <button class="btn ghost" onclick="closeSrc()">إلغاء</button>
       </div>
     </div>
