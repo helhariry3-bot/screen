@@ -1378,6 +1378,32 @@ async function addSourcesFrom(parsed, type, dest) {
   return { added: added.length, dup: dup };
 }
 
+/* v3i: تنزيل ملف من الريبو للجهاز (بالتوكن المحفوظ في المتصفح) */
+async function grabFile(path) {
+  path = path || '.github/workflows/copy.yml';
+  try {
+    var url = cfg.api + '/repos/' + cfg.repo + '/contents/' + path.split('/').map(encodeURIComponent).join('/') +
+              '?ref=' + encodeURIComponent(cfg.branch);
+    var r = await fetch(url, { headers: ghHeaders(), cache: 'no-store' });
+    var j = await r.json().catch(function () { return null; });
+    if (!r.ok || !j) { toast('مش قادر أقرا الملف: ' + (j && j.message ? j.message : r.status)); return; }
+    var bin = atob(String(j.content || '').replace(/\s/g, ''));
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    var text = new TextDecoder('utf-8').decode(bytes);
+    var blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = path.split('/').pop();
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+    toast('اتنزّل: ' + path.split('/').pop());
+  } catch (e) {
+    toast('فشل التنزيل');
+  }
+}
+
 function renderSetup() {
   var box = q('#setupBox');
   box.innerHTML =
@@ -1391,6 +1417,9 @@ function renderSetup() {
       '<div class="sheet-acts" style="margin-top:4px">' +
         '<button class="btn" onclick="saveSetup()">حفظ واختبار</button>' +
         '<button class="btn ghost" onclick="clearToken()">امسح التوكن</button>' +
+      '</div>' +
+      '<div class="sheet-acts" style="margin-top:8px">' +
+        '<button class="btn ghost" onclick="grabFile(\'.github/workflows/copy.yml\')">نزّل copy.yml</button>' +
       '</div>' +
       '<p class="note">التوكن محتاج صلاحية Contents: read/write على الريبو ده عشان يقرأ ويكتب ملف الطابور، وصلاحية Actions: write لو عايز يشغّل الـworkflow.</p>' +
     '</div>' +
@@ -1754,10 +1783,11 @@ function renderQueue() {
     var dname = destinationName(l);
     var failed = stateAr(l.state) === 'فشل';
     var reason = l.error || l.error_class || null;
-    return '<article class="job' + (failed ? ' fail' : '') + '">' +
-      '<div class="job-top"><span class="tico">' + typeIcon(l.type) + '</span>' +
-        '<div class="job-main"><b>' + esc(shortUrl(l.url)) + '</b></div>' +
-        '<span class="st ' + stateClass(l.state) + '">' + stateAr(l.state) + '</span></div>' +
+    return '<details class="qrow' + (failed ? ' qfail' : '') + '">' +
+      '<summary><span class="tico">' + typeIcon(l.type) + '</span>' +
+        '<b class="qurl">' + esc(shortUrl(l.url)) + '</b>' +
+        '<span class="st ' + stateClass(l.state) + '">' + stateAr(l.state) + '</span></summary>' +
+      '<div class="qbody">' +
       '<div class="meta"><span class="u">' + esc(l.url || '') + '</span><i>·</i><span>' + fmtSize(l.size_bytes) + '</span><i>·</i><span>' + esc(l.executor || 'المنفّذ لسه') + '</span>' +
         (l.run_url ? '<i>·</i><a class="run-link" href="' + esc(l.run_url) + '" target="_blank" rel="noopener">التشغيل</a>' : '') + '</div>' +
       '<div class="mid">' +
@@ -1786,11 +1816,11 @@ function renderQueue() {
         '<button class="btn sm ghost" onclick="openDest(\'' + esc(l.id) + '\')">الوجهة' + (dname ? ' ▾' : ' ▾') + '</button>' +
       '</div>' +
       (dname ? '<p class="srcline">الوجهة: ' + esc(dname) + '</p>' : '') +
-    '</article>';
+    '</div></details>';
   }).join('');
 
   var doneN = allL.filter(function (l) { return stateAr(l.state) === 'اترفع'; }).length;
-  box.innerHTML = bar + chain + rows +
+  box.innerHTML = bar + chain + '<div class="card qcard">' + rows + '</div>' +
     (pool.length > shown.length ? '<button class="mini" style="margin:10px auto;display:block" onclick="moreQ()">اعرض ' + (pool.length - shown.length) + ' كمان</button>' : '') +
     (doneN ? '<button class="btn ghost" style="margin:14px 0 0" onclick="clearDone()">امسح اللي خلص (' + doneN + ')</button>' +
              '<p class="note center" style="margin:6px 0 0">المسح بيشيل السطور من الطابور، مش بيمسح الملفات</p>' : '') +
@@ -2118,10 +2148,19 @@ function openDest(id) {
   var l = links().filter(function (x) { return x.id === destTarget; })[0];
   var current = l ? destinationName(l) : null;
   q('#destSheetList').innerHTML = list.length ? list.map(function (d) {
-    return '<li class="dest-row' + (d === current ? ' on' : '') + '" onclick="pickDestRow(this)" data-v="' + esc(d) + '"><span class="rd"></span><div class="row-main"><b>' + esc(d) + '</b></div></li>';
+    var nm = destLabelOf(d);
+    return '<li class="dest-row' + (d === current ? ' on' : '') + '" onclick="pickDestRow(this)" data-v="' + esc(d) + '"><span class="rd"></span><div class="row-main"><b dir="ltr" style="text-align:left">' + esc(d) + '</b>' +
+      (nm ? '<span class="m">' + esc(nm) + '</span>' : '') + '</div></li>';
   }).join('') : '<li class="dest-row" style="cursor:default"><div class="row-main"><b>مفيش وجهات متسجلة</b><span class="m">اكتب واحدة جديدة تحت</span></div></li>';
   q('#destInput2').value = current || '';
   q('#destWrap').classList.add('on');
+}
+function destLabelOf(v) {
+  var nm = '';
+  (state.repoDests || []).forEach(function (d) {
+    if (d && d.id != null && String(d.id) === String(v) && d.name) nm = d.name;
+  });
+  return nm;
 }
 function pickDestRow(el) {
   qa('#destSheetList .dest-row').forEach(function (r) { r.classList.remove('on'); });
