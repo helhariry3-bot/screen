@@ -7,6 +7,12 @@
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
 @font-face{font-family:'Cairo';src:url('cairo-400.woff2') format('woff2');font-weight:200 900;font-display:block}
+.cnt-line{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0 2px;font-size:13px;color:#5a6672}
+.cnt-line .cnt-lbl{font-size:11px;font-weight:700;color:#8b96a3;background:#f1f4f8;border-radius:6px;padding:2px 6px}
+.cnt-line .cnt-i b{font-size:14px;color:#0f172a;font-weight:800}
+.cnt-line .cnt-i.bad b{color:#c22a1e}
+.qbar{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0 0 10px}
+.qbar .chip{height:44px;font-size:14px}
 :root{
   --bg:#eef2f6; --card:#fff; --ink:#0f172a; --muted:#6b7785; --line:#e3e8ef;
   --pri:#0b6bcb; --ok:#0e7d5a; --bad:#c22a1e; --wait:#5a6672;
@@ -48,6 +54,7 @@ body{background:var(--bg);font-family:'Cairo','Noto Sans Arabic',system-ui,sans-
 .scroll{flex:1 1 auto;overflow-y:auto;padding:6px 14px 0;padding-bottom:calc(205px + env(safe-area-inset-bottom,0px));scrollbar-width:none}
 .scroll::-webkit-scrollbar{display:none}
 .view{display:none}
+#view-queue{padding-bottom:96px}
 .view.on{display:block}
 
 /* cards */
@@ -387,7 +394,7 @@ summary{cursor:pointer;min-height:48px;display:flex;align-items:center;font-weig
 
   <div class="toast" id="toast"></div>
 </div>
-<script src="app.js?v=20261230U"></script>
+<script src="app.js?v=20261230W"></script>
 </body>
 </html>
 
