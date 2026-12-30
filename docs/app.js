@@ -71,6 +71,36 @@ var STATE_AR = {
   queued: 'مستني', running: 'بينزل', downloading: 'بينزل',
   done: 'اترفع', uploaded: 'اترفع', failed: 'فشل', blocked: 'محجوب'
 };
+/* الوجهة اللي الحساب بيبني عليها — أي «اترفع» على غيرها بيتقال صريح */
+var PUBLISH_TARGET = '-1006013300556';
+function noMedia(l) {
+  var e = String((l && l.error) || '');
+  return e.indexOf('مش فيها ملف أو فيديو') > -1 || e.indexOf('مفيش ميديا') > -1;
+}
+function mediaOf(l) {
+  var m = String((l && l.media) || '').toLowerCase();
+  if (m) return m;
+  var pv = SRC_NAMES.media[String((l && l.url) || '')];
+  if (pv) return pv;
+  var ty = String((l && l.type) || '').toLowerCase();
+  if (ty === 'images' || ty === 'image') return 'photo';
+  if (ty === 'doc') return 'document';
+  if (['video', 'photo', 'document', 'audio'].indexOf(ty) > -1) return ty;
+  return '';
+}
+function mediaLabel(l) {
+  var m = mediaOf(l);
+  return m === 'video' ? 'فيديو' : m === 'photo' ? 'صور' : m === 'document' ? 'ملف' : m === 'audio' ? 'صوت' : '';
+}
+
+function stateLabel(l) {
+  var a = stateAr(l && l.state);
+  var d = String((l && l.destination) || '');
+  if (noMedia(l) && (a === 'فشل' || a === 'محجوب')) return 'مفيهوش حاجة تتنقل';
+  if (a === 'اترفع' && d && d !== PUBLISH_TARGET) return 'اترفع في ' + destName(d);
+  return a;
+}
+
 function stateAr(s) { return STATE_AR[String(s || '').toLowerCase()] || (s ? String(s) : UNKNOWN); }
 function stateClass(s) {
   var a = stateAr(s);
@@ -742,7 +772,7 @@ function render() {
   var sub = '';
   if (state.view === 'queue') {
     var rs = runState();
-    sub = links().length ? (links().length + ' لينكات · ' + (rs === 'running' ? 'واحد بينزل دلوقتي' : (rs === 'stopped' ? 'التشغيل موقوف من الصفحة' : (queuedCount() + ' مستنيين التشغيل')))) : 'الطابور فاضي';
+    sub = links().length ? (links().length + ' بوست في الطابور · ' + (rs === 'running' ? 'واحد بينزل دلوقتي' : (rs === 'stopped' ? 'التشغيل موقوف من الصفحة' : (queuedCount() + ' مستنيين التشغيل')))) : 'الطابور فاضي';
   }
   if (state.view === 'detail') sub = 'من الطابور';
   if (state.view === 'search') sub = 'دوّر بكلمة أو بالصورة، ونزّل على تليجرام';
@@ -760,7 +790,7 @@ function render() {
   q('#tabs').style.display = (state.view === 'detail' || state.view === 'setup') ? 'none' : 'grid';
   // البادج اللي جنب «الطابور» = المستني فعلًا. الفاشل كان بيتحسب معاهم وكان بيوهم إن فيه شغل مستني.
   q('#qcount').textContent = String(queuedCount());
-  var badN = links().filter(function (l) { var a = stateAr(l.state); return a === 'فشل' || a === 'محجوب'; }).length;
+  var badN = links().filter(function (l) { var a = stateAr(l.state); return (a === 'فشل' || a === 'محجوب') && !noMedia(l); }).length;
   var qf = q('#qfail');
   if (qf) { qf.textContent = 'فشل ' + badN; qf.hidden = badN === 0; }
   q('#qbtn').style.display = (isSub || !configured()) ? 'none' : 'flex';
@@ -1185,20 +1215,25 @@ async function setDry(v) {
   finally { busy(false); }
 }
 
-var SRC_NAMES = { map: {}, loaded: false, busy: false };
+var SRC_NAMES = { map: {}, media: {}, loaded: false, busy: false };
 async function loadSrcNames() {
   if (SRC_NAMES.loaded || SRC_NAMES.busy || !configured()) return;
   SRC_NAMES.busy = true;
   try {
     var doc = await readPreviewFile();
-    var m = {};
+    var m = {}, mt = {};
     ((doc && doc.items) || []).forEach(function (it) {
-      if (!it || !it.title) return;
+      if (!it) return;
+      var c = it.counts || {};
+      var kind = (c.videos > 0) ? 'video' : ((c.images > 0) ? 'photo' : ((c.pdfs > 0 || c.documents > 0 || c.audio > 0) ? 'document' : ''));
+      if (kind && it.url) mt[String(it.url)] = kind;
+      if (!it.title) return;
       var t = String(it.url || '');
       var mc = /t\.me\/c\/(\d+)\//.exec(t); if (mc) m['c' + mc[1]] = it.title;
       var mh = /t\.me\/([A-Za-z0-9_]+)/.exec(t); if (mh) m[mh[1].replace(/^@/, '')] = it.title;
     });
     SRC_NAMES.map = m;
+    SRC_NAMES.media = mt;
   } catch (e) { /* الاسم مش حرج — بيفضل اليوزر */ }
   SRC_NAMES.loaded = true; SRC_NAMES.busy = false;
   if (state.view === 'telegram' || state.view === 'queue') renderFixedSources();
@@ -1576,7 +1611,7 @@ async function addSourcesFrom(parsed, type, dest) {
   return { added: added.length, dup: dup };
 }
 
-var PAGE_VER = 'v4a';
+var PAGE_VER = 'v4g';
 /* v3m: تنزيل كل ملفات الريبو — بيتبني في المتصفح من شجرة الريبو
    (الطريقة القديمة كانت بتحوّل لسيرفر تاني مش بيسمح للمتصفح، فكانت بتفشل دايمًا) */
 var CRC_TBL = (function () {
@@ -2062,6 +2097,10 @@ function humanReason(raw) {
     title: 'البوت مش لاقي القناة بالرقم اللي متسجل عندها',
     fix: 'سجّل الوجهة باسمها (@) بدل رقمها.'
   };
+  if (has('مش فيها ملف أو فيديو', 'no media')) return {
+    title: 'البوست ده مفيهوش فيديو ولا صورة ولا ملف — نص بس',
+    fix: 'مفيش حاجة تتنقل منه، فمش عطل.'
+  };
   if (has('floodwait', 'flood wait', 'too many requests')) return {
     title: 'تليجرام موقّف الطلبات مؤقتًا (Flood)',
     fix: 'استنى المدة المكتوبة في التفاصيل وجرّب بعدها.'
@@ -2102,8 +2141,9 @@ function renderQueue() {
     '<span class="chain-i off">البديل (لسه)</span></div>';
 
   var allL = links();
-  var isBad = function (l) { var s = stateAr(l.state); return s === 'فشل' || s === 'محجوب'; };
+  var isBad = function (l) { var s = stateAr(l.state); return (s === 'فشل' || s === 'محجوب') && !noMedia(l); };
   var badN = allL.filter(isBad).length;
+  var emptyN = allL.filter(function (l) { return noMedia(l) && (stateAr(l.state) === 'فشل' || stateAr(l.state) === 'محجوب'); }).length;
   var pool = (state.qFilter === 'bad') ? allL.filter(isBad) : allL.slice();
   pool.sort(function (x, y) {
     var rx = isBad(x) ? 0 : 1, ry = isBad(y) ? 0 : 1;
@@ -2113,12 +2153,21 @@ function renderQueue() {
   var lim = num(state.qLimit) || 40;
   var shown = pool.slice(0, lim);
   var waitN = allL.filter(function (l) { var a = stateAr(l.state); return a === 'مستني' || a === 'بيتنزل'; }).length;
-  var doneN = allL.length - badN - waitN;
-  var bar = '<p class="qsum">الطابور: مستني <b>' + waitN + '</b> · فشل <b class="' + (badN ? 'bad' : '') + '">' + badN + '</b> · اتنشر <b>' + doneN + '</b>' +
-      ' <span class="qsum-t">(المجموع ' + allL.length + ' من أول ما اشتغل — ده مش كله مستني)</span></p>' +
+  var doneN = allL.filter(function (l) { return stateAr(l.state) === 'اترفع'; }).length;
+  var byDest = {};
+  allL.forEach(function (l) {
+    if (stateAr(l.state) !== 'اترفع') return;
+    var d = String(l.destination || 'مش متسجلة');
+    byDest[d] = (byDest[d] || 0) + 1;
+  });
+  var destLine = Object.keys(byDest).map(function (d) { return byDest[d] + ' في ' + destName(d); }).join(' · ');
+  var bar = '<p class="qsum">الطابور: مستني <b>' + waitN + '</b> · فشل <b class="' + (badN ? 'bad' : '') + '">' + badN + '</b> · خلص <b>' + doneN + '</b>' +
+      ' <span class="qsum-t">(المجموع ' + allL.length + ' بوست من أول ما اشتغل — ده مش كله مستني)</span></p>' +
+    (destLine ? '<p class="qsum-t" style="margin:-2px 0 8px">خلصوا على فين: ' + esc(destLine) + ' — اللي في وجهة تانية مش في قناتك.</p>' : '') +
     '<div class="qbar">' +
     '<button class="chip' + (state.qFilter === 'bad' ? ' on' : '') + '" onclick="setQFilter(&#39;bad&#39;)">فشل أو محجوب (' + badN + ')</button>' +
-    '<button class="chip' + (state.qFilter === 'all' ? ' on' : '') + '" onclick="setQFilter(&#39;all&#39;)">كل اللينكات (' + allL.length + ')</button>' +
+    (emptyN ? '<span class="chip" style="cursor:default;opacity:.75">مفيهوش حاجة (' + emptyN + ')</span>' : '') +
+    '<button class="chip' + (state.qFilter === 'all' ? ' on' : '') + '" onclick="setQFilter(&#39;all&#39;)">كل البوستات (' + allL.length + ')</button>' +
     '</div>' +
     (state.qFilter === 'bad' && badN
       ? '<div class="qbulk"><button class="btn sm" onclick="retryAllFailed()">رجّع الفاشل كله (' + badN + ') بوجهة المصدر الصح</button>' +
@@ -2133,10 +2182,10 @@ function renderQueue() {
     var srcObj = sourceForUrl(l.url);
     var srcName = srcObj ? (srcObj.title || srcObj.handle || srcObj.chat || '') : '';
     return '<details class="qrow' + (failed ? ' qfail' : '') + '">' +
-      '<summary><span class="tico">' + typeIcon(l.type) + '</span>' +
-        '<b class="qurl">' + esc(rowLabel(l.url)) + '</b>' +
+      '<summary><span class="tico">' + typeIcon(mediaOf(l) || l.type) + '</span>' +
+        '<b class="qurl">' + (mediaLabel(l) ? '<span class="qtype">' + mediaLabel(l) + '</span> ' : '') + esc(rowLabel(l.url)) + '</b>' +
         '<span class="qsrc">' + esc(srcName || 'مصدر مش متسجل') + '</span>' +
-        '<span class="st ' + stateClass(l.state) + '">' + stateAr(l.state) + '</span></summary>' +
+        '<span class="st ' + stateClass(l.state) + '">' + esc(stateLabel(l)) + '</span></summary>' +
       '<div class="qbody">' +
       '<div class="meta"><span class="u">' + esc(l.url || '') + '</span><i>·</i><span>الوجهة: ' + esc(destText(l.destination)) + '</span><i>·</i><span>' + fmtSize(l.size_bytes) + '</span><i>·</i><span>' + esc(l.executor || 'المنفّذ لسه') + '</span>' +
         (l.run_url ? '<i>·</i><a class="run-link" href="' + esc(l.run_url) + '" target="_blank" rel="noopener">التشغيل</a>' : '') + '</div>' +
@@ -2200,8 +2249,8 @@ function renderDetail() {
   box.innerHTML =
     '<div class="card"><div class="job-top"><span class="tico">' + typeIcon(l.type) + '</span>' +
       '<div class="job-main"><b>' + esc(shortUrl(l.url)) + '</b><span class="url">' + esc(l.url) + '</span></div>' +
-      '<span class="st ' + stateClass(l.state) + '">' + stateAr(l.state) + '</span></div>' +
-      '<div class="meta"><span>النوع: ' + typeLabel(l.type) + '</span><i>·</i><span>' + fmtSize(l.size_bytes) + '</span><i>·</i><span>الوجهة: ' + esc(destText(l.destination)) + '</span><i>·</i><span>' + esc(l.executor || 'المنفّذ لسه') + '</span></div>' +
+      '<span class="st ' + stateClass(l.state) + '">' + esc(stateLabel(l)) + '</span></div>' +
+      '<div class="meta"><span>النوع: ' + esc(mediaLabel(l) || typeLabel(l.type)) + '</span><i>·</i><span>' + fmtSize(l.size_bytes) + '</span><i>·</i><span>الوجهة: ' + esc(destText(l.destination)) + '</span><i>·</i><span>' + esc(l.executor || 'المنفّذ لسه') + '</span></div>' +
       '<div class="meta"><span>محاولات: ' + (num(l.attempts) == null ? '—' : num(l.attempts)) + '</span><i>·</i><span>اتضاف: ' + esc(fmtWhen(l.created_at)) + '</span>' +
       (l.run_url ? '<i>·</i><a class="run-link" href="' + esc(l.run_url) + '" target="_blank" rel="noopener">افتح التشغيل</a>' : '') + '</div>' +
     '</div>' +
