@@ -1378,22 +1378,80 @@ async function addSourcesFrom(parsed, type, dest) {
   return { added: added.length, dup: dup };
 }
 
-/* v3j: تنزيل كل ملفات الريبو كأرشيف واحد (بالتوكن المحفوظ في المتصفح) */
+/* v3m: تنزيل كل ملفات الريبو — بيتبني في المتصفح من شجرة الريبو
+   (الطريقة القديمة كانت بتحوّل لسيرفر تاني مش بيسمح للمتصفح، فكانت بتفشل دايمًا) */
+var CRC_TBL = (function () {
+  var t = new Int32Array(256);
+  for (var n = 0; n < 256; n++) {
+    var c = n;
+    for (var k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+    t[n] = c;
+  }
+  return t;
+})();
+function crc32(u8) {
+  var c = -1;
+  for (var i = 0; i < u8.length; i++) c = CRC_TBL[(c ^ u8[i]) & 0xFF] ^ (c >>> 8);
+  return (c ^ -1) >>> 0;
+}
+function makeZip(entries) {
+  function u16(v) { return [v & 255, (v >>> 8) & 255]; }
+  function u32(v) { return [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255]; }
+  var d = new Date();
+  var dTime = ((d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1)) & 0xFFFF;
+  var dDate = (((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate()) & 0xFFFF;
+  var parts = [], central = [], off = 0;
+  entries.forEach(function (e) {
+    var nb = new TextEncoder().encode(e.name);
+    var crc = crc32(e.data), n = e.data.length;
+    parts.push(new Uint8Array([].concat([80, 75, 3, 4], u16(20), u16(0), u16(0), u16(dTime), u16(dDate),
+      u32(crc), u32(n), u32(n), u16(nb.length), u16(0))), nb, e.data);
+    central.push(new Uint8Array([].concat([80, 75, 1, 2], u16(20), u16(20), u16(0), u16(0), u16(dTime), u16(dDate),
+      u32(crc), u32(n), u32(n), u16(nb.length), u16(0), u16(0), u16(0), u16(0), u32(0), u32(off))), nb);
+    off += 30 + nb.length + n;
+  });
+  var cSize = central.reduce(function (a, b) { return a + b.length; }, 0);
+  var end = new Uint8Array([].concat([80, 75, 5, 6], u16(0), u16(0), u16(entries.length), u16(entries.length),
+    u32(cSize), u32(off), u16(0)));
+  return new Blob(parts.concat(central, [end]), { type: 'application/zip' });
+}
 async function grabRepo() {
+  var base = cfg.api + '/repos/' + cfg.repo;
   try {
-    var url = cfg.api + '/repos/' + cfg.repo + '/tarball/' + encodeURIComponent(cfg.branch);
-    var r = await fetch(url, { headers: ghHeaders() });
-    if (!r.ok) { toast('مش قادر أنزّل الريبو: ' + r.status); return; }
-    var blob = await r.blob();
+    toast('بيجهّز الأرشيف…');
+    var tr = await fetch(base + '/git/trees/' + encodeURIComponent(cfg.branch) + '?recursive=1',
+      { headers: ghHeaders(), cache: 'no-store' });
+    var tj = await tr.json().catch(function () { return null; });
+    if (!tr.ok || !tj) { toast('مش قادر أقرا الريبو: ' + (tj && tj.message ? tj.message : tr.status)); return; }
+    var blobs = (tj.tree || []).filter(function (n) { return n.type === 'blob'; });
+    if (!blobs.length) { toast('مفيش ملفات في الريبو'); return; }
+    var entries = [];
+    var P = 6;
+    for (var i0 = 0; i0 < blobs.length; i0 += P) {
+      var grp = blobs.slice(i0, i0 + P);
+      var res = await Promise.all(grp.map(async function (nb) {
+        try {
+          var br = await fetch(base + '/git/blobs/' + nb.sha, { headers: ghHeaders(), cache: 'no-store' });
+          if (!br.ok) return null;
+          var bj = await br.json();
+          var raw = atob(String(bj.content || '').replace(/\s/g, ''));
+          var u8 = new Uint8Array(raw.length);
+          for (var k = 0; k < raw.length; k++) u8[k] = raw.charCodeAt(k);
+          return { name: nb.path, data: u8 };
+        } catch (e) { return null; }
+      }));
+      res.forEach(function (r) { if (r) entries.push(r); });
+    }
+    if (!entries.length) { toast('مش قادر أنزّل أي ملف من الريبو'); return; }
     var a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = String(cfg.repo).replace('/', '-') + '.tar.gz';
+    a.href = URL.createObjectURL(makeZip(entries));
+    a.download = String(cfg.repo).replace('/', '-') + '.zip';
     document.body.appendChild(a);
     a.click();
     setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
-    toast('اتنزّل أرشيف الريبو');
+    toast('اتنزّل ' + entries.length + ' ملف');
   } catch (e) {
-    toast('فشل التنزيل');
+    toast('فشل التنزيل: ' + (e && e.message ? e.message : 'خطأ'));
   }
 }
 
