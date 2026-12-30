@@ -30,6 +30,7 @@ var state = {
   error: null,     // {kind, text}
   detailId: null,
   types: { telegram: ['video'], web: [] },
+  repoDests: [],   // وجهات البوت زي ما هي في الريبو (destinations.json)
   pvDetail: null      // فهرس لينك في شاشة «تفاصيل» جوه المعاينة (null = قايمة المعاينة)
 };
 
@@ -87,6 +88,23 @@ function typeIcon(t) {
 function typeLabel(t) {
   var m = { video: 'فيديو', audio: 'صوت', doc: 'PDF', images: 'صور', image: 'صور' };
   return m[t] || '—';
+}
+
+/* مفاتيح أنواع المصادر لازم تطابق اللي channel_scan.py بيعدّه بالظبط:
+   video · photo · document · text · other. الشاشة في مسار اللينكات بتستخدم
+   images/doc، فبنترجم هنا. من غير الترجم دي «صور» بترجع صفر لأن السكانر
+   بيعدّها photo ومش بيلاقي images. */
+function normSrcType(t) {
+  var m = { video: 'video', videos: 'video', 'فيديو': 'video',
+            images: 'photo', image: 'photo', photo: 'photo', photos: 'photo', img: 'photo', 'صور': 'photo', 'صورة': 'photo',
+            doc: 'document', document: 'document', documents: 'document', pdf: 'document', 'ملفات': 'document',
+            audio: 'document', 'صوت': 'document',
+            text: 'text', 'نص': 'text', other: 'other' };
+  return m[String(t || '').trim().toLowerCase()] || 'video';
+}
+function srcTypeLabel(t) {
+  var m = { video: 'فيديو', photo: 'صور', document: 'ملفات وPDF', text: 'نص', other: 'تاني' };
+  return m[normSrcType(t)] || '—';
 }
 
 function shortUrl(u) {
@@ -594,6 +612,44 @@ function runState() {
   return 'idle';
 }
 function queuedCount() { return links().filter(function (l) { return stateAr(l.state) === 'مستني'; }).length; }
+/* ---------- مزامنة الوجهات مع البوت ----------
+   البوت هو الأصل، ومفيش اتصال مباشر بالموبايل. الصفحة بتكتب طلب مزامنة في
+   الريبو، والبوت في دورته (كل دقيقتين) بيرفع destinations.json، والصفحة بتقرأه. */
+var SYNC_REQ_PATH = 'sync-request.json';
+var SYNC_DESTS_PATH = 'destinations.json';
+
+async function requestSync() {
+  if (!configured()) return;
+  try {
+    var last = parseInt(localStorage.getItem('tgcopy.syncReq') || '0', 10) || 0;
+    var now = Math.floor(Date.now() / 1000);
+    if (now - last < 90) return;              // مش أكتر من طلب كل ٩٠ ثانية
+    localStorage.setItem('tgcopy.syncReq', String(now));
+    var base = cfg.api + '/repos/' + cfg.repo + '/contents/' + SYNC_REQ_PATH;
+    var r = await fetch(base + '?ref=' + encodeURIComponent(cfg.branch), { headers: ghHeaders(), cache: 'no-store' });
+    var body = (r.status === 404) ? null : await r.json().catch(function () { return null; });
+    var payload = { message: 'sync request from mini app', content: b64encode(JSON.stringify({ ts: now })), branch: cfg.branch };
+    if (body && body.sha) payload.sha = body.sha;
+    await fetch(base, {
+      method: 'PUT',
+      headers: Object.assign({ 'Content-Type': 'application/json' }, ghHeaders()),
+      body: JSON.stringify(payload)
+    });
+  } catch (e) { /* المزامنة مش حرجة — الصفحة بتشتغل من غيرها */ }
+}
+
+async function loadRepoDests() {
+  if (!configured()) return;
+  try {
+    var url = cfg.api + '/repos/' + cfg.repo + '/contents/' + SYNC_DESTS_PATH + '?ref=' + encodeURIComponent(cfg.branch);
+    var r = await fetch(url, { headers: ghHeaders(), cache: 'no-store' });
+    if (!r.ok) { state.repoDests = []; return; }
+    var body = await r.json();
+    var doc = JSON.parse(b64decode(body.content));
+    state.repoDests = (doc && Array.isArray(doc.dests)) ? doc.dests : [];
+  } catch (e) { state.repoDests = []; }
+}
+
 function destinations() {
   var seen = {}, out = [];
   links().forEach(function (l) {
@@ -611,8 +667,32 @@ function destinations() {
       seen[String(d)] = 1; out.push(String(d));
     });
   } catch (e) { }
+  (state.repoDests || []).forEach(function (d) {          // وجهات البوت من الريبو
+    var v = d && (d.id != null ? String(d.id) : null);
+    if (!v || seen[String(v)]) return;
+    seen[String(v)] = 1; out.push(String(v));
+  });
   return out;
 }
+/* خيارات قايمة الوجهة: القيمة آيدي، والاسم بيبان جنبها.
+   وجهات البوت بتيجي من الريبو بأسمائها، والباقي زي ما هو. */
+function destOptionsHtml() {
+  var seen = {}, out = [];
+  (state.repoDests || []).forEach(function (d) {
+    if (!d || d.id == null) return;
+    var v = String(d.id);
+    if (seen[v]) return;
+    seen[v] = 1;
+    out.push('<option value="' + esc(v) + '">' + esc(d.name || '') + '</option>');
+  });
+  destinations().forEach(function (d) {
+    if (seen[String(d)]) return;
+    seen[String(d)] = 1;
+    out.push('<option value="' + esc(String(d)) + '"></option>');
+  });
+  return out.join('');
+}
+
 function counters(l) {
   var total = num(l.items_total), done = num(l.items_done), skipped = num(l.items_skipped);
   var remaining = (total != null && done != null) ? Math.max(0, total - done - (skipped || 0)) : null;
@@ -951,6 +1031,27 @@ function runsCard() {
     '<div class="sheet-acts" style="margin-top:6px"><button class="btn ghost" onclick="loadRuns(true)">حدّث</button></div></div>';
 }
 
+/* ---------- مفتاح الأمان: dry_run ----------
+   لو defaults.dry_run=true في fixed-sources.json، fixed_sources.py بيحوّل أي دورة
+   لفحص بس حتى لو الوركفلو ناداه من غير --dry-run. المفتاح ده مش كان ليه زرار. */
+function dryFlag() {
+  var d = (srcDoc().defaults || {});
+  return d.dry_run === true;
+}
+async function setDry(v) {
+  busy(true);
+  try {
+    await writeSources(function (doc) {
+      if (!doc.defaults || typeof doc.defaults !== 'object') doc.defaults = { per_run: 50 };
+      if (v) { doc.defaults.dry_run = true; } else { delete doc.defaults.dry_run; }
+      return doc;
+    }, v ? 'sources: dry_run on (فحص بس)' : 'sources: dry_run off (نسخ فعلي)');
+    renderFixedSources();
+    toast(v ? 'رجع فحص بس — مفيش نسخ ولا كتابة' : 'النسخ الفعلي شغال دلوقتي');
+  } catch (e) { toast((e && e.text) || 'مش اتحفظ'); }
+  finally { busy(false); }
+}
+
 function renderFixedSources() {
   var el = q('#fixedSources');   // الكارت بقى في شاشة الطابور، مش جوه تاب تليجرام
   if (!el) return;
@@ -975,7 +1076,7 @@ function renderFixedSources() {
     var on = x.enabled !== false;
     var doneAll = !!x.finished;
     var name = x.handle || x.chat || x.url || 'مصدر';
-    var typeTxt = (x.types && x.types.length) ? x.types.map(function (t) { return typeLabel(t); }).join(' · ') : 'النوع مش متسجل';
+    var typeTxt = (x.types && x.types.length) ? x.types.map(function (t) { return srcTypeLabel(t); }).join(' · ') : 'النوع مش متسجل';
     var cDone = rt ? rt.done : null, cRem = rt ? rt.remaining : null;
     var cLast = rt ? fmtWhenShort(rt.last) : null;
     var counters = rt
@@ -1019,6 +1120,14 @@ function renderFixedSources() {
   el.innerHTML = runsCard() + '<div class="card">' + head +
     '<label class="fld" style="margin:0 0 2px"><span>عدد الملفات الافتراضي في الدورة</span>' +
       '<input id="perRunInput" dir="ltr" inputmode="numeric" value="' + esc(String(perRun())) + '" onchange="setPerRun(this.value)"></label>' +
+    '<div class="kv" style="margin-top:8px"><span>النسخ الفعلي</span>' +
+      (dryFlag()
+        ? '<button class="mini" onclick="setDry(false)">شغّله</button>'
+        : '<button class="mini" onclick="setDry(true)">وقّفه (فحص بس)</button>') +
+    '</div>' +
+    (dryFlag()
+      ? '<p class="note" style="margin:6px 0 0;color:#8f2318">مفتاح الأمان شغال: كل الدورات فحص بس — مفيش نسخ ولا كتابة، حتى لو دُست «ابدأ».</p>'
+      : '<p class="note" style="margin:6px 0 0">النسخ الفعلي شغال: «ابدأ» بينسخ ويرفع على وجهة المصدر.</p>') +
     '<p class="note" style="margin:0">كل مصدر ليه صفوفه: الوجهة والتعليق والرياكشن وعدد الملفات — اضغط على أي صف تعدّله. الأرقام وآخر خطأ بيكتبهم جوب المصادر في fixed-sources.json.</p></div>' +
     (list.length ? '<div class="steps">' + rows + '</div>'
       : '<div class="card"><p class="note" style="margin:0">مفيش مصادر ثابتة لسه. الصق لينك قناة (t.me/اسم) في تاب «تليجرام» واضغط «أضف للطابور».</p></div>');
@@ -1051,6 +1160,26 @@ async function runSource(id, dry) {
   } finally { busy(false); }
 }
 
+/* اختيار أنواع الملفات في شيت المصدر */
+var srcTypesSel = ['video'];
+var SRC_TYPES = [['video', 'فيديو'], ['photo', 'صور'], ['document', 'ملفات وPDF'], ['text', 'نص']];
+function renderSrcTypes() {
+  var el = q('#srcTypes');
+  if (!el) return;
+  el.innerHTML = SRC_TYPES.map(function (t) {
+    var on = srcTypesSel.indexOf(t[0]) >= 0;
+    return '<button class="chip' + (on ? ' on' : '') + '" onclick="toggleSrcType(\'' + t[0] + '\')">' + t[1] + '</button>';
+  }).join('');
+}
+function toggleSrcType(t) {
+  var i = srcTypesSel.indexOf(t);
+  if (i >= 0) {
+    if (srcTypesSel.length === 1) { toast('لازم نوع واحد على الأقل'); return; }
+    srcTypesSel.splice(i, 1);
+  } else { srcTypesSel.push(t); }
+  renderSrcTypes();
+}
+
 /* ---------- شيت إعداد المصدر ---------- */
 var srcEdit = null;
 function openSrc(id) {
@@ -1063,7 +1192,9 @@ function openSrc(id) {
   q('#srcCaption').value = x.caption || '';
   q('#srcReaction').value = x.reaction || '';
   q('#srcPerRun').value = String(num(x.per_run) || perRun());
-  q('#destList2').innerHTML = destinations().map(function (d) { return '<option value="' + esc(d) + '">'; }).join('');
+  srcTypesSel = ((x.types && x.types.length) ? x.types : ['video']).map(normSrcType);
+  renderSrcTypes();
+  q('#destList2').innerHTML = destOptionsHtml();
   q('#srcEmojis').innerHTML = ['🔥', '❤️', '👍', '😍', '🎉', '👌'].map(function (e) {
     return '<button class="mini" style="height:34px;padding:0 10px" onclick="setReaction(\'' + e + '\')">' + e + '</button>';
   }).join('');
@@ -1081,6 +1212,7 @@ async function saveSrc() {
   var id = srcEdit;
   if (!id) return;
   var target = q('#srcTarget').value.trim();
+  if (target) rememberDest(target);   // وجهة المصدر تتحفظ في قايمة الوجهات زي وجهات الطابور
   var caption = q('#srcCaption').value.trim();
   var reaction = q('#srcReaction').value.trim();
   var per = parseInt(String(q('#srcPerRun').value || '').replace(/[^0-9]/g, ''), 10);
@@ -1096,6 +1228,7 @@ async function saveSrc() {
         x.caption_mode = mode;
         x.caption = caption || null;
         x.reaction = reaction || null;
+        x.types = srcTypesSel.slice();
         if (per > 0) x.per_run = Math.min(per, 200);
         x.updated_at = new Date().toISOString();
       });
@@ -1167,7 +1300,7 @@ async function addSourcesFrom(parsed, type, dest) {
         url: p.url || (p.handle ? 'https://t.me/' + String(p.handle).replace(/^@/, '') : null),
         handle: p.handle || null,
         chat: p.chat || null,
-        types: type ? [type] : [],
+        types: [normSrcType(type || 'video')],
         target: dest || null,
         per_run: perRun(),
         enabled: true,
@@ -1342,7 +1475,7 @@ function renderCompose() {
   var d = curDraft();
 
   var dests = destinations();
-  var destOpts = dests.map(function (d) { return '<option value="' + esc(d) + '">'; }).join('');
+  var destOpts = destOptionsHtml();
   var destField = '<label class="fld"><span>الوجهة (اختياري، وتقدر تكتب واحدة جديدة)</span>' +
     '<input id="destInput" dir="auto" list="destList" oninput="onDraft(\'dest\', this.value)" value="' + esc(d.dest || '') + '" placeholder="' + (dests.length ? esc(dests[0]) : 'اسم القناة أو المجموعة') + '">' +
     '<datalist id="destList">' + destOpts + '</datalist></label>';
@@ -1852,6 +1985,8 @@ async function load(showToast) {
   busy(true); state.error = null;
   try {
     state.data = await readQueue();
+    requestSync();                 // بنطلب من البوت يحدّث وجهاته (مرة كل ٩٠ ثانية)
+    loadRepoDests();
   } catch (e) {
     state.error = e;
     state.data = null;
