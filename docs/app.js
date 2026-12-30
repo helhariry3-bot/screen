@@ -103,6 +103,79 @@ function sourceOf(u) {
   var h = hostOf(u).toLowerCase();
   return (h === 't.me' || h === 'telegram.me' || h === 'telegram.dog') ? 'telegram' : 'web';
 }
+
+/* ---------- تحليل اللينك: بوست ولا قناة ولا دعوة ----------
+   البوست بيتعمل مرة واحدة. القناة بتتسجل مصدر ثابت ينسخ من ورا لقدام.
+   التحليل هنا محلي (من غير سيرفر) عشان الصفحة تقول السبب فورًا قبل أي طلب. */
+var TG_HOST_RE = /(^|\.)(t\.me|telegram\.me|telegram\.dog|telegram\.space)$/i;
+var TG_NAME_RE = /^[A-Za-z0-9_]{4,32}$/;
+var TG_RESERVED = ['addstickers', 'share', 'proxy', 'socks', 'addemoji', 'contact', 'setlanguage', 'login', 'confirmphone', 'bg', 'invoice', 'giftcode', 'boost', 'nft'];
+
+function parseLink(raw) {
+  var s = String(raw == null ? '' : raw).trim();
+  if (!s) return { kind: 'empty' };
+  if (s.charAt(0) === '@' && TG_NAME_RE.test(s.slice(1))) {
+    return { kind: 'channel', handle: '@' + s.slice(1), url: 'https://t.me/' + s.slice(1), label: 't.me/' + s.slice(1) };
+  }
+  var looksUrl = /^[a-z][a-z0-9+.-]*:\/\//i.test(s) || /^[a-z0-9-]+(\.[a-z0-9-]+)+(\/|$)/i.test(s);
+  if (!looksUrl) return { kind: 'invalid', reason: 'ده مش لينك — لازم يبدأ بـ https:// أو يكون t.me/…' };
+  var u;
+  try { u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(s) ? s : 'https://' + s); }
+  catch (e) { return { kind: 'invalid', reason: 'ده مش لينك' }; }
+  var host = String(u.hostname || '').toLowerCase();
+  if (!TG_HOST_RE.test(host)) return { kind: 'web', url: s, label: shortUrl(s) };
+  var seg = u.pathname.split('/').filter(Boolean);
+  if (!seg.length) return { kind: 'invalid', reason: 'لينك تليجرام من غير اسم قناة' };
+  var first = seg[0].toLowerCase();
+  if (first.charAt(0) === '+' || first === 'joinchat') {
+    var invHash = (first === 'joinchat') ? String(seg[1] || '') : String(seg[0] || '').slice(1);
+    if (!/^[A-Za-z0-9_-]{8,}$/.test(invHash)) {
+      return { kind: 'invalid', label: 't.me/' + seg[0], reason: 'لينك دعوة ناقص — لازم t.me/+هاش (٨ حروف على الأقل)' };
+    }
+    return {
+      kind: 'channel', invite: true, url: 'https://t.me/+' + invHash, label: 't.me/+' + invHash,
+      reason: 'لينك دعوة — بيتسجل كمصدر عادي، بشرط إن حساب تليجرام اللي في الأسرار يكون عضو في القناة'
+    };
+  }
+  if (first === 's' && seg[1] && TG_NAME_RE.test(seg[1])) {
+    return { kind: 'channel', handle: '@' + seg[1], url: 'https://t.me/' + seg[1], label: 't.me/' + seg[1], web: true };
+  }
+  if (first === 'c') {
+    if (seg[1] && /^\d+$/.test(seg[1]) && seg[2] && /^\d+$/.test(seg[2])) {
+      return { kind: 'post', chat: '-100' + seg[1], post: +seg[2], label: 't.me/c/' + seg[1] + '/' + seg[2] };
+    }
+    if (seg[1] && /^\d+$/.test(seg[1])) return { kind: 'channel', chat: '-100' + seg[1], label: 't.me/c/' + seg[1] };
+    return { kind: 'invalid', label: 't.me/c/…', reason: 'لينك داخلي ناقص — لازم t.me/c/رقم القناة/رقم البوست للبوست، أو t.me/c/رقم القناة للقناة' };
+  }
+  if (TG_RESERVED.indexOf(first) >= 0) {
+    return { kind: 'invalid', label: 't.me/' + seg[0], reason: 'ده لينك إعداد جوه تليجرام مش لينك قناة أو بوست' };
+  }
+  if (seg[1] && /^\d+$/.test(seg[1])) {
+    return { kind: 'post', handle: '@' + seg[0], post: +seg[1], label: 't.me/' + seg[0] + '/' + seg[1] };
+  }
+  if (TG_NAME_RE.test(seg[0])) {
+    return { kind: 'channel', handle: '@' + seg[0], url: 'https://t.me/' + seg[0], label: 't.me/' + seg[0] };
+  }
+  return { kind: 'invalid', label: 't.me/…', reason: 'اسم القناة في اللينك مش مقروء — لازم حروف إنجليزي وأرقام و _ (من ٤ لـ٣٢)' };
+}
+
+function linkKindText(p) {
+  if (p.kind === 'post') return 'بوست';
+  if (p.kind === 'channel') return 'قناة';
+  if (p.kind === 'web') return 'موقع';
+  if (p.kind === 'invite') return 'مرفوض';
+  return 'مرفوض';
+}
+function linkKindClass(p) {
+  if (p.kind === 'post') return 'up';
+  if (p.kind === 'channel') return 'dl';
+  if (p.kind === 'web') return 'wait';
+  return 'bad';
+}
+function parsedLines() {
+  return draftLines().map(function (u) { var p = parseLink(u); p.raw = u; return p; });
+}
+
 function b64encode(str) {
   var bytes = new TextEncoder().encode(str), bin = '';
   for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
@@ -665,6 +738,361 @@ function renderSourcesCard() {
   '</div>';
 }
 
+
+/* ---------- المصادر الثابتة (sources.json) ----------
+   التعريف هنا، والأرقام في queue.json.sources (السيرفر بيكتبها من الطابور).
+   الصفحة بتعرض أرقام السيرفر زي ما هي ومش بتحسب أرقام من عندها. */
+var SRC_PATH = 'fixed-sources.json';
+var SRC = { loaded: false, busy: false, data: null, err: null, missing: false, sha: null, confirm: null };
+
+function emptySources() { return { version: 1, updated_at: 0, defaults: { per_run: 50 }, sources: [] }; }
+function srcDoc() { return SRC.data || emptySources(); }
+function srcList() { return (srcDoc().sources || []).filter(function (x) { return x && x.id; }); }
+function perRun() { var n = num(srcDoc().defaults && srcDoc().defaults.per_run); return (n && n > 0) ? n : 50; }
+
+async function readSources() {
+  var url = cfg.api + '/repos/' + cfg.repo + '/contents/' + SRC_PATH + '?ref=' + encodeURIComponent(cfg.branch);
+  var r = await fetch(url, { headers: ghHeaders(), cache: 'no-store' });
+  if (r.status === 404) { SRC.sha = null; SRC.missing = true; SRC.data = emptySources(); return SRC.data; }
+  var body = await r.json().catch(function () { return null; });
+  if (!r.ok) throw ghError(r, body);
+  if (!body || !body.content) throw { kind: 'shape', text: 'ملف المصادر مش مقروء كملف JSON.' };
+  SRC.sha = body.sha; SRC.missing = false;
+  var json;
+  try { json = JSON.parse(b64decode(body.content)); }
+  catch (e) { throw { kind: 'json', text: 'ملف ' + SRC_PATH + ' مش JSON صالح. مش هكتب عليه.' }; }
+  if (!json || typeof json !== 'object') json = emptySources();
+  if (!Array.isArray(json.sources)) json.sources = [];
+  if (!json.defaults || typeof json.defaults !== 'object') json.defaults = { per_run: 50 };
+  SRC.data = json;
+  return json;
+}
+
+async function writeSources(mutate, message) {
+  for (var attempt = 0; attempt < 2; attempt++) {
+    var current = await readSources();
+    var next = mutate(current) || current;
+    next.version = next.version || 1;
+    next.updated_at = Math.floor(Date.now() / 1000);
+    var payload = {
+      message: message || 'sources update from mini app',
+      content: b64encode(JSON.stringify(next, null, 2)),
+      branch: cfg.branch
+    };
+    if (SRC.sha) payload.sha = SRC.sha;
+    var r = await fetch(cfg.api + '/repos/' + cfg.repo + '/contents/' + SRC_PATH, {
+      method: 'PUT',
+      headers: Object.assign({ 'Content-Type': 'application/json' }, ghHeaders()),
+      body: JSON.stringify(payload)
+    });
+    var body = await r.json().catch(function () { return null; });
+    if (r.status === 409 && attempt === 0) continue;
+    if (!r.ok) throw ghError(r, body);
+    SRC.sha = body && body.content ? body.content.sha : null;
+    SRC.missing = false;
+    SRC.data = next;
+    return next;
+  }
+  throw { kind: 'conflict', text: 'ملف المصادر بيتغيّر باستمرار. جرّب تاني بعد لحظة.' };
+}
+
+async function loadSources(force) {
+  if (!configured()) { SRC.loaded = true; SRC.data = emptySources(); return; }
+  if (SRC.busy) return;
+  if (SRC.loaded && !force) return;
+  SRC.busy = true;
+  try { await readSources(); SRC.err = null; }
+  catch (e) { SRC.err = (e && e.text) ? e.text : 'مش قادر أقرا ملف المصادر.'; }
+  SRC.busy = false; SRC.loaded = true;
+  renderFixedSources();
+}
+
+/* أرقام المصدر من ردّ السيرفر: بندوّر على المفتاح اللي السيرفر بيكتبه */
+function srcCounters(x) {
+  var m = sourcesMap();
+  if (!m) return null;
+  var keys = [];
+  if (x.handle) { keys.push(x.handle); keys.push(String(x.handle).replace(/^@/, '')); }
+  if (x.chat) { keys.push(x.chat); keys.push(String(x.chat).replace(/^-100/, '')); }
+  if (x.url) keys.push(sourceKeyFromUrl(x.url));
+  for (var i = 0; i < keys.length; i++) {
+    var k = keys[i];
+    if (k && m[k] && typeof m[k] === 'object') return m[k];
+  }
+  return null;
+}
+
+/* أرقام المصدر: جوب المصادر بيكتبها في fixed-sources.json نفسه.
+   لو مش مكتوبة، بنقع على ردّ السيرفر في queue.json.sources. */
+function srcRuntime(x) {
+  if (x && (x.done != null || x.remaining != null)) {
+    return { done: num(x.done), remaining: num(x.remaining), last: x.last_run_at || null, own: true };
+  }
+  var c = srcCounters(x);
+  if (!c) return null;
+  return { done: num(c.done), remaining: num(c.remaining), last: c.last_done_at || c.updated_at || null, own: false };
+}
+
+async function resumeSource(id) {
+  busy(true);
+  try {
+    await writeSources(function (doc) {
+      (doc.sources || []).forEach(function (x) {
+        if (x.id !== id) return;
+        x.finished = false;
+        x.finished_at = null;
+        x.remaining = null;
+        x.last_error = null;
+        x.updated_at = new Date().toISOString();
+      });
+      return doc;
+    }, 'sources: resume ' + id);
+    renderFixedSources();
+    toast('المصدر رجع شغال — هيتعدّد في الدورة الجاية');
+  } catch (e) { toast((e && e.text) || 'مش اتحفظ'); }
+  finally { busy(false); }
+}
+
+function srcLang(x) { return (x && (x.lang || x.language)) || null; }
+function srcTime(x) { return (x && (x.window || x.schedule || x.time)) || null; }
+function capModeText(m) { return m === 'o' ? 'نفس نص البوست' : (m === 'n' ? 'بدون نص' : 'مش متسجل'); }
+function destText(t) { return t ? destName(t) : 'مش متحددة'; }
+
+function srcKv(label, value, onclick, ltr) {
+  var v = '<b dir="' + (ltr ? 'ltr' : 'rtl') + '" style="text-align:' + (ltr ? 'left' : 'right') + '">' + esc(value) + '</b>';
+  if (onclick) {
+    v = '<button class="mini" style="height:36px;padding:0 12px;font-size:13.5px;max-width:210px;overflow:hidden;text-overflow:ellipsis" onclick="' + onclick + '">' +
+      esc(value) + ' ›</button>';
+  }
+  return '<div class="kv"><span>' + esc(label) + '</span>' + v + '</div>';
+}
+
+function renderFixedSources() {
+  var el = cq('#fixedSources');
+  if (!el) return;
+  var head = '<div class="card-h"><label>المصادر الثابتة</label><span class="hint">' + srcList().length + '</span></div>';
+  if (!configured()) {
+    el.innerHTML = '<div class="card">' + head + '<p class="note" style="margin:0">ظبّط الريبو والتوكن الأول من شاشة الإعداد.</p></div>';
+    return;
+  }
+  if (!SRC.loaded) {
+    el.innerHTML = '<div class="card">' + head + '<p class="note" style="margin:0">بقرا المصادر…</p></div>';
+    loadSources();
+    return;
+  }
+  if (SRC.err) {
+    el.innerHTML = '<div class="card">' + head + '<p class="note" style="margin:0;color:#8f2318">' + esc(SRC.err) + '</p>' +
+      '<button class="mini" style="margin-top:10px" onclick="loadSources(true)">جرّب تاني</button></div>';
+    return;
+  }
+  var list = srcList();
+  var rows = list.map(function (x) {
+    var rt = srcRuntime(x);
+    var on = x.enabled !== false;
+    var doneAll = !!x.finished;
+    var name = x.handle || x.chat || x.url || 'مصدر';
+    var typeTxt = (x.types && x.types.length) ? x.types.map(function (t) { return typeLabel(t); }).join(' · ') : 'النوع مش متسجل';
+    var cDone = rt ? rt.done : null, cRem = rt ? rt.remaining : null;
+    var cLast = rt ? fmtWhenShort(rt.last) : null;
+    var counters = rt
+      ? '<div class="cnts" style="flex-wrap:wrap;margin-top:8px">' +
+          '<span class="ct d">اتنشر ' + (cDone == null ? '—' : cDone) + '</span>' +
+          '<span class="ct' + (cRem === 0 ? '' : ' z') + '">فاضل ' + (cRem == null ? '—' : cRem) + '</span>' +
+          (cLast ? '<span class="ct">آخر دورة ' + esc(cLast) + '</span>' : '') + '</div>'
+      : '<p class="srcline" style="margin:8px 0 0">لسه مفيش أرقام للمصدر ده — بتظهر أول ما دورة تخلص.</p>';
+    var confirm = SRC.confirm === x.id;
+    var stTxt = doneAll ? 'خلص' : (on ? 'شغال' : 'موقوف');
+    var stCls = doneAll ? 'dl' : (on ? 'up' : 'wait');
+    return '<article class="job' + ((on || doneAll) ? '' : ' fail') + '">' +
+      '<div class="job-top"><span class="tico">' + typeIcon((x.types && x.types[0]) || 'video') + '</span>' +
+        '<div class="job-main"><b dir="ltr" style="text-align:left;white-space:normal;word-break:break-all">' + esc(name) + '</b>' +
+          '<span class="url">' + esc(typeTxt + ' · ' + destText(x.target)) + '</span></div>' +
+        '<span class="st ' + stCls + '">' + stTxt + '</span></div>' +
+      '<div style="margin-top:6px">' +
+        srcKv('الوجهة', destText(x.target), 'openSrc(\'' + esc(x.id) + '\')') +
+        srcKv('التعليق', capModeText(x.caption_mode) + (x.caption ? ' · ' + x.caption : ''), 'openSrc(\'' + esc(x.id) + '\')') +
+        srcKv('الرياكشن', x.reaction || 'بدون', 'openSrc(\'' + esc(x.id) + '\')') +
+        srcKv('اللغة', srcLang(x) || 'مش متسجلة في ملف المصدر') +
+        srcKv('التوقيت', srcTime(x) || 'مجدول من الريبو (كل ٣ ساعات)') +
+        srcKv('كل دورة', (num(x.per_run) || perRun()) + ' ملف', 'openSrc(\'' + esc(x.id) + '\')') +
+      '</div>' +
+      counters +
+      (x.last_error ? '<p class="srcline" style="color:#8f2318;margin:6px 0 0">⚠️ آخر خطأ: ' + esc(x.last_error) +
+        (x.last_error_at ? ' (' + esc(fmtWhenShort(x.last_error_at)) + ')' : '') + '</p>' : '') +
+      '<div class="acts" style="flex-wrap:wrap">' +
+        '<button class="btn sm ghost" onclick="runSource(\'' + esc(x.id) + '\', true)">معاينة</button>' +
+        '<button class="btn sm" onclick="runSource(\'' + esc(x.id) + '\', false)">ابدأ</button>' +
+        (doneAll
+          ? '<button class="btn sm ghost" onclick="resumeSource(\'' + esc(x.id) + '\')">رجّع شغال</button>'
+          : '<button class="btn sm ghost" onclick="toggleSource(\'' + esc(x.id) + '\')">' + (on ? 'إيقاف' : 'تشغيل') + '</button>') +
+        (confirm
+          ? '<button class="btn sm danger" onclick="removeSource(\'' + esc(x.id) + '\', true)">أكّد الشيل</button>' +
+            '<button class="btn sm ghost" onclick="removeSource(\'' + esc(x.id) + '\', false)">إلغاء</button>'
+          : '<button class="btn sm ghost" onclick="removeSource(\'' + esc(x.id) + '\', false)">شيل</button>') +
+      '</div>' +
+    '</article>';
+  }).join('');
+  el.innerHTML = '<div class="card">' + head +
+    '<label class="fld" style="margin:0 0 2px"><span>عدد الملفات الافتراضي في الدورة</span>' +
+      '<input id="perRunInput" dir="ltr" inputmode="numeric" value="' + esc(String(perRun())) + '" onchange="setPerRun(this.value)"></label>' +
+    '<p class="note" style="margin:0">كل مصدر ليه صفوفه: الوجهة والتعليق والرياكشن وعدد الملفات — اضغط على أي صف تعدّله. الأرقام وآخر خطأ بيكتبهم جوب المصادر في fixed-sources.json.</p></div>' +
+    (list.length ? '<div class="steps">' + rows + '</div>'
+      : '<div class="card"><p class="note" style="margin:0">مفيش مصادر ثابتة لسه. الصق لينك قناة (t.me/اسم) فوق واضغط «أضف».</p></div>');
+}
+
+/* ---------- تشغيل مصدر واحد: معاينة (dry) أو دورة حقيقية ---------- */
+async function runSource(id, dry) {
+  if (!configured()) { openSetup(); return; }
+  busy(true);
+  try {
+    var r = await fetch(cfg.api + '/repos/' + cfg.repo + '/actions/workflows/sources.yml/dispatches', {
+      method: 'POST',
+      headers: Object.assign({ 'Content-Type': 'application/json' }, ghHeaders()),
+      body: JSON.stringify({ ref: cfg.branch, inputs: { only: id, dry_run: dry ? 'true' : 'false' } })
+    });
+    if (r.status === 204 || r.ok) {
+      toast(dry ? 'اتشغلت معاينة للمصدر — مفيش نسخ ولا كتابة' : 'اتشغلت دورة للمصدر — النتيجة هتظهر في العدّاد');
+      return;
+    }
+    var b = await r.json().catch(function () { return null; });
+    if (r.status === 404) throw { text: 'مش لاقي جوب sources على الفرع ' + cfg.branch + ' — اتأكد إنه اترفع' };
+    if (r.status === 403) throw { text: 'التوكن مالوش صلاحية تشغيل الجوبات (Actions: write)' };
+    throw ghError(r, b);
+  } catch (e) {
+    toast((e && e.text) || 'التشغيل مشتغلش');
+  } finally { busy(false); }
+}
+
+/* ---------- شيت إعداد المصدر ---------- */
+var srcEdit = null;
+function openSrc(id) {
+  var x = srcList().filter(function (s) { return s.id === id; })[0];
+  if (!x) return;
+  srcEdit = id;
+  q('#srcTitle').textContent = x.handle || x.chat || x.url || 'إعداد المصدر';
+  q('#srcTitle').setAttribute('dir', 'auto');
+  q('#srcTarget').value = x.target || '';
+  q('#srcCaption').value = x.caption || '';
+  q('#srcReaction').value = x.reaction || '';
+  q('#srcPerRun').value = String(num(x.per_run) || perRun());
+  q('#destList2').innerHTML = destinations().map(function (d) { return '<option value="' + esc(d) + '">'; }).join('');
+  q('#srcEmojis').innerHTML = ['🔥', '❤️', '👍', '😍', '🎉', '👌'].map(function (e) {
+    return '<button class="mini" style="height:34px;padding:0 10px" onclick="setReaction(\'' + e + '\')">' + e + '</button>';
+  }).join('');
+  pickCapMode(x.caption_mode === 'o' ? 'o' : 'n');
+  q('#srcWrap').classList.add('on');
+  document.body.classList.add('sheetOn');
+}
+function pickCapMode(m) {
+  qa('#srcCapMode .chip').forEach(function (c) { c.classList.toggle('on', c.dataset.m === m); });
+}
+function setReaction(e) { q('#srcReaction').value = e; }
+function closeSrc() { q('#srcWrap').classList.remove('on'); document.body.classList.remove('sheetOn'); srcEdit = null; }
+
+async function saveSrc() {
+  var id = srcEdit;
+  if (!id) return;
+  var target = q('#srcTarget').value.trim();
+  var caption = q('#srcCaption').value.trim();
+  var reaction = q('#srcReaction').value.trim();
+  var per = parseInt(String(q('#srcPerRun').value || '').replace(/[^0-9]/g, ''), 10);
+  var onChip = q('#srcCapMode .chip.on');
+  var mode = onChip ? onChip.dataset.m : 'n';
+  closeSrc();
+  busy(true);
+  try {
+    await writeSources(function (doc) {
+      (doc.sources || []).forEach(function (x) {
+        if (x.id !== id) return;
+        x.target = target || null;
+        x.caption_mode = mode;
+        x.caption = caption || null;
+        x.reaction = reaction || null;
+        if (per > 0) x.per_run = Math.min(per, 200);
+        x.updated_at = new Date().toISOString();
+      });
+      return doc;
+    }, 'sources: edit ' + id);
+    renderFixedSources();
+    toast('إعداد المصدر اتحفظ');
+  } catch (e) {
+    toast((e && e.text) || 'مش اتحفظ');
+  } finally { busy(false); }
+}
+
+async function setPerRun(v) {
+  var n = parseInt(String(v || '').replace(/[^0-9]/g, ''), 10);
+  if (!n || n < 1) { toast('الرقم لازم يكون ١ على الأقل'); renderFixedSources(); return; }
+  if (n > 200) n = 200;
+  busy(true);
+  try {
+    await writeSources(function (doc) { doc.defaults = doc.defaults || {}; doc.defaults.per_run = n; return doc; }, 'sources: per_run ' + n);
+    renderFixedSources();
+    toast('كل دورة بقت ' + n + ' ملف');
+  } catch (e) { toast((e && e.text) || 'مش اتحفظ'); }
+  finally { busy(false); }
+}
+
+async function toggleSource(id) {
+  busy(true);
+  try {
+    var now = null;
+    await writeSources(function (doc) {
+      (doc.sources || []).forEach(function (x) {
+        if (x.id === id) { x.enabled = (x.enabled === false); x.updated_at = new Date().toISOString(); now = x.enabled; }
+      });
+      return doc;
+    }, 'sources: toggle ' + id);
+    renderFixedSources();
+    toast(now ? 'المصدر رجع شغال' : 'المصدر اتوقف — اللي ابتدى بيكمّل');
+  } catch (e) { toast((e && e.text) || 'مش اتحفظ'); }
+  finally { busy(false); }
+}
+
+async function removeSource(id, confirm) {
+  if (!confirm) { SRC.confirm = id; renderFixedSources(); return; }
+  busy(true);
+  try {
+    await writeSources(function (doc) {
+      doc.sources = (doc.sources || []).filter(function (x) { return x.id !== id; });
+      return doc;
+    }, 'sources: remove ' + id);
+    SRC.confirm = null;
+    renderFixedSources();
+    toast('المصدر اتشال من القايمة');
+  } catch (e) { toast((e && e.text) || 'مش اتحفظ'); }
+  finally { busy(false); }
+}
+
+async function addSourcesFrom(parsed, type, dest) {
+  var added = [], dup = 0;
+  await writeSources(function (doc) {
+    doc.sources = doc.sources || [];
+    parsed.forEach(function (p) {
+      var exists = doc.sources.some(function (x) {
+        return x && ((p.handle && x.handle === p.handle) || (p.chat && x.chat === p.chat) || (p.url && x.url === p.url));
+      });
+      if (exists) { dup++; return; }
+      doc.sources.push({
+        id: 'src-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+        kind: 'channel',
+        url: p.url || (p.handle ? 'https://t.me/' + String(p.handle).replace(/^@/, '') : null),
+        handle: p.handle || null,
+        chat: p.chat || null,
+        types: type ? [type] : [],
+        target: dest || null,
+        per_run: perRun(),
+        enabled: true,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString()
+      });
+      added.push(p.handle || p.chat);
+    });
+    return doc;
+  }, 'sources: add ' + parsed.length + ' channel(s) from mini app');
+  return { added: added.length, dup: dup };
+}
+
 function renderSetup() {
   var box = q('#setupBox');
   box.innerHTML =
@@ -743,6 +1171,7 @@ function onDraft(kind, val) {
   saveDraft();
   if (kind === 'paste') updatePasteCount();
   renderTypeHint();
+  renderParseCard();
   renderFoot();
 }
 function updatePasteCount() {
@@ -769,6 +1198,53 @@ function renderChips() {
   var row = cq('#chipsRow');
   if (row) row.innerHTML = chipHtml(state.types[state.view === 'telegram' ? 'telegram' : 'web']);
   renderTypeHint();
+  renderParseCard();
+}
+
+/* كارت «اللي هيتعمل»: كل سطر ونوعه والسبب لو اترفض — قبل أي طلب للسيرفر */
+function renderParseCard() {
+  var el = cq('#parseCard');
+  if (!el) return;
+  var isTg = state.view === 'telegram';
+  var list = parsedLines();
+  var type = state.types[isTg ? 'telegram' : 'web'][0] || null;
+  var dest = (curDraft().dest || '').trim();
+  var destTxt = dest ? destName(dest) : 'الوجهة الأساسية';
+  if (!list.length) {
+    el.innerHTML = '<div class="card"><div class="card-h"><label>اللي هيتعمل</label><span class="hint">لسه مفيش لينكات</span></div>' +
+      '<p class="note" style="margin:0">الصق بوست (t.me/اسم/رقم) أو قناة (t.me/اسم). البوست بيتعمل مرة واحدة، والقناة بتتسجل مصدر ثابت بينسخ منها من ورا لقدام.</p></div>';
+    return;
+  }
+  var rows = list.map(function (p) {
+    var sub;
+    if (p.kind === 'channel') {
+      sub = (p.invite ? 'مصدر ثابت (لينك دعوة) · ' : 'مصدر ثابت · ') +
+        (type ? typeLabel(type) : 'النوع لسه') + ' · الوجهة: ' + esc(destTxt) +
+        (p.chat ? ' · قناة داخلية ' + esc(p.chat) : '') +
+        (p.invite ? ' · ' + esc(p.reason) : '');
+    } else if (p.kind === 'post') {
+      sub = 'بوست مرة واحدة · ' + (type ? typeLabel(type) : 'النوع لسه') + ' · الوجهة: ' + esc(destTxt);
+    } else if (p.kind === 'web') {
+      sub = 'لينك موقع · ' + (type ? typeLabel(type) : 'النوع لسه') + ' · الوجهة: ' + esc(destTxt);
+    } else {
+      sub = esc(p.reason || 'مرفوض');
+    }
+    var mark = (p.kind === 'post') ? '↗' : (p.kind === 'channel' ? '≡' : '!');
+    return '<li class="row"><span class="ava blue">' + mark + '</span>' +
+      '<div class="row-main"><b dir="ltr" style="text-align:left;white-space:normal;word-break:break-all">' + esc(p.label || p.raw) + '</b>' +
+        '<span style="white-space:normal;overflow:visible;text-overflow:clip;line-height:1.55' +
+        ((p.kind === 'invalid') ? ';color:#8f2318' : '') + '">' + sub + '</span></div>' +
+      '<span class="st ' + linkKindClass(p) + '">' + linkKindText(p) + '</span></li>';
+  }).join('');
+  var chans = list.filter(function (p) { return p.kind === 'channel'; }).length;
+  var badN = list.filter(function (p) { return p.kind === 'invalid'; }).length;
+  var posts = list.length - chans - badN;
+  el.innerHTML = '<div class="card"><div class="card-h"><label>اللي هيتعمل</label><span class="hint">' +
+      posts + ' بوست · ' + chans + ' قناة' + (badN ? ' · ' + badN + ' مرفوض' : '') + '</span></div>' +
+    '<ul class="rows">' + rows + '</ul>' +
+    (chans ? '<p class="note">القناة بتتسجل في «المصادر الثابتة» تحت، وبتنزل على وجهتها كل دورة لحد ما توقفها.</p>' : '') +
+    (badN ? '<p class="note" style="color:#8f2318">السطر المرفوض بيفضل في الخانة ومش بيدخل الطابور.</p>' : '') +
+    '</div>';
 }
 
 function renderCompose() {
@@ -783,7 +1259,7 @@ function renderCompose() {
     '<input id="destInput" dir="auto" list="destList" oninput="onDraft(\'dest\', this.value)" value="' + esc(d.dest || '') + '" placeholder="' + (dests.length ? esc(dests[0]) : 'اسم القناة أو المجموعة') + '">' +
     '<datalist id="destList">' + destOpts + '</datalist></label>';
 
-  var sourcesHtml = '';
+  var sourcesHtml = isTg ? '<div id="fixedSources"></div>' : '';
 
   var target = isTg ? '#composeBox' : '#composeBoxWeb';
   q(target).innerHTML =
@@ -794,6 +1270,7 @@ function renderCompose() {
         '<button class="mini pri" onclick="pasteFromClipboard()">لزق من الحافظة</button></div>' +
       '<p class="srcline" id="typeHint" style="margin:6px 0 0"></p>' +
     '</div>' +
+    '<div id="parseCard"></div>' +
     '<div class="card"><div class="card-h"><label>نوع الملفات</label><span class="hint">نوع واحد لكل لينك</span></div>' +
       '<div class="chips" id="chipsRow">' + chips + '</div></div>' +
     '<div class="card"><div class="card-h"><label>المدى</label><span class="hint">ترتيب الأحدث: ١ = الأحدث</span></div>' +
@@ -808,6 +1285,8 @@ function renderCompose() {
   renderRun(isTg);
   updatePasteCount();
   renderTypeHint();
+  renderParseCard();
+  if (isTg) renderFixedSources();
   var ta = cq('#pasteBox');
   ta.addEventListener('input', function () {
     var n = ta.value.split('\n').filter(function (l) { return l.trim(); }).length;
@@ -862,7 +1341,19 @@ function renderFoot() {
   btn.className = 'btn';
   var n = draftLines().length;
   var t = state.types[state.view === 'telegram' ? 'telegram' : 'web'];
-  sub.textContent = n + (n === 1 ? ' لينك' : ' لينكات') + ' · نوع: ' + (t.length ? t.map(function (x) { return typeLabel(x); }).join(' · ') : 'مش محدد');
+  var pl = parsedLines();
+  var chans = pl.filter(function (p) { return p.kind === 'channel'; }).length;
+  var badN = pl.filter(function (p) { return p.kind === 'invalid'; }).length;
+  var posts = pl.length - chans - badN;
+  if (add) {
+    add.textContent = chans
+      ? (posts ? 'أضف (' + posts + ' بوست · ' + chans + ' قناة)' : (chans === 1 ? 'أضف المصدر' : 'أضف المصادر'))
+      : 'أضف للطابور';
+  }
+  sub.textContent = n + (n === 1 ? ' لينك' : ' لينكات') +
+    (chans ? ' · ' + chans + (chans === 1 ? ' قناة مصدر ثابت' : ' قنوات مصادر ثابتة') : '') +
+    (badN ? ' · ' + badN + ' مرفوض' : '') +
+    ' · نوع: ' + (t.length ? t.map(function (x) { return typeLabel(x); }).join(' · ') : 'مش محدد');
 }
 
 function renderQueue() {
@@ -1043,49 +1534,76 @@ async function addLinks() {
   if (!configured()) { openSetup(); return; }
   var lines = draftLines();
   if (!lines.length) { toast('مفيش لينكات في الصندوق'); return; }
-  var bad = lines.filter(function (u) { return !/^https?:\/\//i.test(u); });
-  if (bad.length) { toast('فيه سطر مش لينك: ' + bad[0].slice(0, 30)); return; }
-  var type = state.types[state.view === 'telegram' ? 'telegram' : 'web'][0] || null;
-  var dest = (curDraft().dest || '').trim();
-  var addedIds = [], dup = 0;
+  var isTg = state.view === 'telegram';
+  var type = state.types[isTg ? 'telegram' : 'web'][0] || null;
+  var d = curDraft();
+  var dest = (d.dest || '').trim();
+  var rangeFrom = num(d.from), rangeTo = num(d.to);
+  var parsed = parsedLines();
+  var okPosts = parsed.filter(function (p) { return p.kind === 'post' || p.kind === 'web'; });
+  var okChans = parsed.filter(function (p) { return p.kind === 'channel'; });
+  var bad = parsed.filter(function (p) { return p.kind !== 'post' && p.kind !== 'web' && p.kind !== 'channel'; });
+
+  if (!okPosts.length && !okChans.length) {
+    toast('مفيش لينك مقبول: ' + ((bad[0] && bad[0].reason) || 'راجع السطور'));
+    renderParseCard();
+    return;
+  }
+
+  var addedIds = [], dup = 0, srcAdded = 0, srcDup = 0;
   busy(true);
   try {
-    await writeQueue(function (doc) {
-      doc.jobs = doc.jobs || [];
-      var seq = isNum(doc.seq) ? doc.seq : 0;
-      lines.forEach(function (u) {
-        var exists = doc.jobs.some(function (j) {
-          var d = (j.detail && typeof j.detail === 'object') ? j.detail : {};
-          return j.url === u && (j.target || d.destination || 'me') === (dest || 'me') && j.state !== 'failed';
+    if (okPosts.length) {
+      await writeQueue(function (doc) {
+        doc.jobs = doc.jobs || [];
+        var seq = isNum(doc.seq) ? doc.seq : 0;
+        okPosts.forEach(function (p) {
+          var u = p.raw;
+          var exists = doc.jobs.some(function (j) {
+            var jd = (j.detail && typeof j.detail === 'object') ? j.detail : {};
+            return j.url === u && (j.target || jd.destination || 'me') === (dest || 'me') && j.state !== 'failed';
+          });
+          if (exists) { dup++; return; }
+          seq += 1;
+          var id = 'j' + seq;
+          doc.jobs.push({
+            id: id,
+            seq: seq,
+            url: u,
+            size: null,
+            quality: null,
+            state: 'queued',
+            attempts: 0,
+            executor: null,
+            error_class: null,
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+            run_url: null,
+            type: type,
+            target: dest || 'me',
+            detail: {
+              type: type, destination: dest || null, source: sourceOf(u), kind: p.kind,
+              range_from: rangeFrom, range_to: rangeTo
+            }
+          });
+          addedIds.push(id);
         });
-        if (exists) { dup++; return; }
-        seq += 1;
-        var id = 'j' + seq;
-        doc.jobs.push({
-          id: id,
-          seq: seq,
-          url: u,
-          size: null,
-          quality: null,
-          state: 'queued',
-          attempts: 0,
-          executor: null,
-          error_class: null,
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-          run_url: null,
-          type: type,
-          target: dest || 'me',
-          detail: { type: type, destination: dest || null, source: sourceOf(u) }
-        });
-        addedIds.push(id);
-      });
-      doc.seq = seq;
-      doc.updated_at = Math.floor(Date.now() / 1000);
-      return doc;
-    }, 'queue: add ' + lines.length + ' link(s) from mini app');
-    clearDraft();
+        doc.seq = seq;
+        doc.updated_at = Math.floor(Date.now() / 1000);
+        return doc;
+      }, 'queue: add ' + okPosts.length + ' link(s) from mini app');
+    }
+
+    if (okChans.length) {
+      var res = await addSourcesFrom(okChans, type, dest);
+      srcAdded = res.added; srcDup = res.dup;
+    }
+
+    // السطور المرفوضة بتفضل في الخانة عشان يشوف سببها، والمقبولة بتتشال
+    if (bad.length) { d.paste = bad.map(function (p) { return p.raw; }).join('\n'); saveDraft(); }
+    else clearDraft();
     if (dest) rememberDest(dest);
+
     var dispatched = 0;
     if (addedIds.length && !paused()) {
       for (var i = 0; i < addedIds.length; i++) {
@@ -1094,12 +1612,16 @@ async function addLinks() {
       }
     }
     await load(false);
-    pushNav();
-    state.view = 'queue';
+    await loadSources(true);
+    if (addedIds.length) { pushNav(); state.view = 'queue'; }
     render();
-    toast(addedIds.length + (addedIds.length === 1 ? ' لينك دخل الطابور' : ' لينكات دخلوا الطابور') +
-      (dup ? ' · ' + dup + ' كانوا موجودين' : '') +
-      (addedIds.length ? (dispatched ? ' · التشغيل اتنادى' : ' · مستني التشغيل') : ''));
+    var msg = [];
+    if (addedIds.length) msg.push(addedIds.length + (addedIds.length === 1 ? ' بوست دخل الطابور' : ' بوست دخلوا الطابور'));
+    if (srcAdded) msg.push(srcAdded + (srcAdded === 1 ? ' قناة اتسجلت مصدر ثابت' : ' قنوات اتسجلوا مصادر ثابتة'));
+    if (srcDup) msg.push(srcDup + ' مصدر كان متسجل');
+    if (dup) msg.push(dup + ' بوست كان موجود');
+    if (bad.length) msg.push(bad.length + ' سطر مرفوض — السبب في كارت «اللي هيتعمل»');
+    toast(msg.length ? msg.join(' · ') : 'مفيش حاجة اتضافت');
   } catch (e) {
     state.error = e; render(); toast(e.text || 'حصل خطأ');
   } finally { busy(false); }
@@ -1200,6 +1722,7 @@ function busy(on) {
 var destTarget = null;
 function openDest(id) {
   destTarget = id || null;
+  document.body.classList.add('sheetOn');
   var list = destinations();
   var l = links().filter(function (x) { return x.id === destTarget; })[0];
   var current = l ? destinationName(l) : null;
@@ -1214,7 +1737,7 @@ function pickDestRow(el) {
   el.classList.add('on');
   q('#destInput2').value = el.dataset.v || '';
 }
-function closeDest() { q('#destWrap').classList.remove('on'); }
+function closeDest() { q('#destWrap').classList.remove('on'); document.body.classList.remove('sheetOn'); }
 async function saveDest() {
   var v = q('#destInput2').value.trim();
   closeDest();
@@ -1527,6 +2050,9 @@ async function dispatchPreview(item, scan) {
         source: sourceOf(item.url),          // telegram | web
         needs_session: /(^|\.)t\.me$|(^|\.)telegram\.me$/i.test(hostOf(item.url)), // القنوات المحمية بتتقرا بجلسة تليجرام
         scan: (scan || item.scan || 'partial'),   // partial = آخر ٢٠٠ رسالة (سريع) · all = عدّ القناة كلها
+        kind: parseLink(item.url).kind,           // post | channel | web — عشان السيرفر يفرّق
+        from: item.from == null ? null : item.from,
+        to: item.to == null ? null : item.to,
         requested_at: new Date().toISOString()
       }
     })
@@ -1566,11 +2092,17 @@ async function startPreview(onlyIdx, noPush) {
   if (!configured()) { openSetup(); return; }
   var all = draftLines();
   if (!all.length) { toast('مفيش لينكات في الصندوق'); return; }
-  var bad = all.filter(function (u) { return !/^https?:\/\//i.test(u); });
-  if (bad.length) { toast('فيه سطر مش لينك: ' + bad[0].slice(0, 30)); return; }
+  var badP = all.map(parseLink).filter(function (p) { return p.kind === 'invalid'; });
+  if (badP.length) { toast('فيه سطر مرفوض: ' + (badP[0].reason || 'راجع السطور')); return; }
 
   var idx = (typeof onlyIdx === 'number') ? onlyIdx : cursorLineIdx();
   if (idx < 0 || idx >= all.length) idx = 0;
+  var pk = parseLink(all[idx]);
+  if (pk.kind === 'channel') {
+    toast('ده لينك قناة مش بوست — القناة بتتسجل مصدر ثابت من «أضف»، والمعاينة بتشتغل على بوست واحد');
+    return;
+  }
+  if (pk.kind === 'invite' || pk.kind === 'invalid') { toast(pk.reason || 'اللينك مرفوض'); return; }
   var one = all.length > 1 ? { idx: idx, total: all.length } : null;
   if (!noPush) pushNav();
   state.view = 'preview';
