@@ -1017,6 +1017,19 @@ function qKeyChat(k) {
   return '';
 }
 
+function liveFailCount(x) {
+  var keys = [];
+  if (x.handle) keys.push('/' + String(x.handle).replace(/^@/, '') + '/');
+  if (x.chat) keys.push('/' + String(x.chat).replace(/^-100/, '') + '/');
+  if (!keys.length) return 0;
+  return links().filter(function (l) {
+    var u = String(l.url || ''), hit = false;
+    for (var i = 0; i < keys.length; i++) { if (u.indexOf(keys[i]) > -1) { hit = true; break; } }
+    if (!hit) return false;
+    var a = stateAr(l.state);
+    return (a === 'فشل' || a === 'محجوب') && !noMedia(l);
+  }).length;
+}
 function liveCounts(x) {
   var keys = [];
   if (x.handle) keys.push('/' + String(x.handle).replace(/^@/, '') + '/');
@@ -1047,7 +1060,7 @@ function liveCounts(x) {
 function srcRuntime(x) {
   var live = liveCounts(x);
   var matched = num(x.matched);
-  if (live && (live.done || live.failed || live.queued)) {
+  if (live && (live.done || live.failed || live.queued || live.otherN)) {
     return {
       done: live.done, failed: live.failed, queued: live.queued,
       other: live.other || {}, otherN: live.otherN || 0,
@@ -1369,8 +1382,9 @@ function renderFixedSources() {
       '<div class="steps">' + extra.map(function (k) {
         var v = qsrc[k] || {};
         var lc = liveCounts({ handle: String(k).replace(/^@/, ''), chat: qKeyChat(k) }) || {};
+        var badHere = liveFailCount({ handle: String(k).replace(/^@/, ''), chat: qKeyChat(k) });
         return '<div class="row"><div class="row-main"><b dir="ltr">' + esc(k) + '</b>' +
-          '<span>لينكات ' + (num(v.jobs) == null ? '—' : num(v.jobs)) + ' · اتنشر ' + (lc.done || 0) + ' · مستني ' + (lc.queued || 0) + ' · فشل ' + (lc.failed || 0) + '</span></div></div>';
+          '<span>لينكات ' + (num(v.jobs) == null ? '—' : num(v.jobs)) + ' · اتنشر ' + (lc.done || 0) + ' · مستني ' + (lc.queued || 0) + ' · فشل ' + badHere + '</span></div></div>';
       }).join('') + '</div>' +
       '<p class="note" style="margin:8px 0 0">دي لينكات دخلت الطابور من غير ما القناة تتسجل كمصدر ثابت، فمفيش دورة بتمسحها لوحدها. عشان تبقى مصدر دائم، ضيفها من «الصق لينكات».</p></div>'
     : '';
@@ -1687,7 +1701,7 @@ async function addSourcesFrom(parsed, type, dest) {
   return { added: added.length, dup: dup };
 }
 
-var PAGE_VER = 'v4o';
+var PAGE_VER = 'v4r';
 /* v3m: تنزيل كل ملفات الريبو — بيتبني في المتصفح من شجرة الريبو
    (الطريقة القديمة كانت بتحوّل لسيرفر تاني مش بيسمح للمتصفح، فكانت بتفشل دايمًا) */
 var CRC_TBL = (function () {
@@ -2087,7 +2101,7 @@ function renderRun(isTg) {
   var all = links();
   var running = all.filter(function (l) { return stateAr(l.state) === 'بينزل'; });
   var runs = (RUNS.items || []).filter(function (x) { return x && x.status !== 'completed'; });
-  var failed = all.filter(function (l) { return stateAr(l.state) === 'فشل' || stateAr(l.state) === 'محجوب'; }).length;
+  var failed = all.filter(function (l) { var a = stateAr(l.state); return (a === 'فشل' || a === 'محجوب') && !noMedia(l); }).length;
   var items = running.map(function (l) {
     var c = counters(l), dn = destinationName(l);
     var has = c.total > 0 && c.done != null;
@@ -2141,7 +2155,7 @@ function renderFoot() {
     var l = links().filter(function (x) { return x.id === state.detailId; })[0];
     btn.textContent = 'رجوع للطابور';
     btn.className = 'btn';
-    sub.textContent = l ? (stateAr(l.state) + ' · ' + fmtSize(l.size_bytes)) : '';
+    sub.textContent = l ? (stateLabel(l) + ' · ' + fmtSize(l.size_bytes)) : '';
     return;
   }
   if (state.view === 'queue') {
@@ -2378,7 +2392,7 @@ function jobTimeline(l) {
   var bad = stateAr(l.state) === 'فشل' || stateAr(l.state) === 'محجوب';
   // لينك رجع الطابور بعد محاولة فاشلة: الخطوات اللي فاتت بتاعة المحاولة القديمة
   var retry = String(l.step || '').indexOf('إعادة') > -1 || (stateAr(l.state) === 'مستني' && num(l.attempts) > 1);
-  var lastLbl = bad ? 'وقف' : (retry ? 'اترفع قبل كده' : 'اترفع');
+  var lastLbl = bad ? 'وقف' : (retry ? 'اترفع قبل كده' : stateLabel(l));
   var defs = [['dispatched_at', 'اتبعت'], ['started_at', 'بدأ'], ['fetch_finished_at', 'نزل'], ['finished_at', lastLbl]];
   var any = defs.some(function (x) { return l[x[0]]; });
   var rows = defs.map(function (x) {
