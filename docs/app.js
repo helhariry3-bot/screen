@@ -1676,6 +1676,43 @@ function renderFoot() {
     ' · نوع: ' + (t.length ? t.map(function (x) { return typeLabel(x); }).join(' · ') : 'مش محدد');
 }
 
+/* v20261231A: السبب الخام (main/second/ChatWriteForbidden…) مش مفهوم.
+   بنترجمه لجملة بالبلدي + خطوة عملية، والخام بيفضل تحت في سطر صغير. */
+function humanReason(raw) {
+  var t = String(raw || '').toLowerCase();
+  var has = function () { for (var i = 0; i < arguments.length; i++) if (t.indexOf(String(arguments[i]).toLowerCase()) > -1) return true; return false; };
+  if (!raw) return { title: 'السبب مش متسجل', fix: '' };
+  if (has('مفيش جلسة شايفة')) return {
+    title: 'مفيش حساب واحد يقدر يقرا القناة ويبعت في الوجهة في نفس الوقت',
+    fix: 'خلي حساب واحد يعمل الاتنين: إما تضيفه أدمن في قناة الوجهة، أو تدخّله القناة اللي فيها الفيديوهات.'
+  };
+  if (has('chatwriteforbidden', 'chatadminrequired', 'not enough rights', 'مش قادر يكتب')) return {
+    title: 'الحساب مش قادر يكتب في قناة الوجهة',
+    fix: 'اتأكد إنه أدمن فيها ومعه صلاحية Post Messages.'
+  };
+  if (has('cannot find any entity', 'could not find the input entity', 'entity')) return {
+    title: 'البوت مش لاقي القناة بالرقم اللي متسجل عندها',
+    fix: 'سجّل الوجهة باسمها (@) بدل رقمها.'
+  };
+  if (has('floodwait', 'flood wait', 'too many requests')) return {
+    title: 'تليجرام موقّف الطلبات مؤقتًا (Flood)',
+    fix: 'استنى المدة المكتوبة في التفاصيل وجرّب بعدها.'
+  };
+  if (has('timeout', 'اتقطع', 'timed out')) return {
+    title: 'النسخ أخد وقت أطول من المسموح',
+    fix: 'جرّب تاني؛ ولو اتكرر على نفس الفيديو، ممكن يتقسّم.'
+  };
+  if (has('unauthorized', 'auth key', 'جلسة مش مسجّلة')) return {
+    title: 'الجلسة بقت مسجّلة خروج',
+    fix: 'الجلسة محتاجة تسجيل دخول جديد.'
+  };
+  if (has('private', 'channel_private', 'invite')) return {
+    title: 'القناة خاصة ومش مسموح بالوصول',
+    fix: 'لازم الحساب يكون عضو أو مأدمن قبل النسخ.'
+  };
+  return { title: raw, fix: '' };
+}
+
 function renderQueue() {
   var box = q('#queueBox');
   if (state.error && !state.data) {
@@ -1734,7 +1771,12 @@ function renderQueue() {
           : '') +
         '<span class="resume-t">' + (num(l.resume_item) != null ? 'هيكمّل من عنصر <b>' + num(l.resume_item) + '</b>' : 'مش متسجل هيكمّل منين') + '</span>' +
       '</div>' +
-      (failed ? '<p class="err"><svg viewBox="0 0 24 24"><path d="M12 8v5M12 17h.01"/><circle cx="12" cy="12" r="9"/></svg>السبب: ' + esc(reason || 'مش متسجل') + '</p>' : '') +
+      (failed ? (function () {
+        var hr = humanReason(reason);
+        return '<p class="err"><svg viewBox="0 0 24 24"><path d="M12 8v5M12 17h.01"/><circle cx="12" cy="12" r="9"/></svg>' + esc(hr.title) + '</p>' +
+          (hr.fix ? '<p class="fixline"><b>اعمل إيه:</b> ' + esc(hr.fix) + '</p>' : '') +
+          (reason && hr.title !== reason ? '<p class="srcline">التفاصيل: ' + esc(reason) + '</p>' : '');
+      })() : '') +
       '<div class="acts g2">' +
         (failed
           ? '<button class="btn sm" onclick="act(\'' + esc(l.id) + '\',\'retry\')">جرّب تاني</button>'
