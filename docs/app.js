@@ -867,8 +867,92 @@ function srcKv(label, value, onclick, ltr) {
   return '<div class="kv"><span>' + esc(label) + '</span>' + v + '</div>';
 }
 
+/* ---------- آخر دورات التشغيل: من GitHub Actions نفسها ----------
+   الأرقام بتيجي من الملف بعد ما الدورة تخلص، فمن غير ده مفيش حاجة تقول
+   إن الدورة شغالة ولا وصلت لفين. ده بيقرا الدورات نفسها ويعرض حالتها. */
+var RUNS = { loaded: false, busy: false, items: null, err: null, timer: null };
+
+function runStatusText(st, concl) {
+  if (st === 'queued' || st === 'waiting' || st === 'pending') return 'في الطابور';
+  if (st === 'in_progress') return 'شغالة دلوقتي';
+  if (st === 'completed') {
+    if (concl === 'success') return 'نجحت';
+    if (concl === 'failure') return 'فشلت';
+    if (concl === 'cancelled') return 'اتلغت';
+    if (concl === 'skipped') return 'اتخطت';
+    return concl || 'خلصت';
+  }
+  return st || '؟';
+}
+function runMark(st, concl) {
+  if (st !== 'completed') return '…';
+  return concl === 'success' ? '✓' : '!';
+}
+function fmtDur(a, b) {
+  var s = Math.max(0, Math.round((new Date(b).getTime() - new Date(a).getTime()) / 1000));
+  if (!isFinite(s)) return null;
+  if (s < 60) return s + ' ث';
+  var m = Math.floor(s / 60), r = s % 60;
+  return m + ' د' + (r ? ' ' + r + ' ث' : '');
+}
+async function loadRuns(force) {
+  if (!configured()) { RUNS.loaded = true; RUNS.items = []; return; }
+  if (RUNS.busy) return;
+  if (RUNS.loaded && !force) return;
+  RUNS.busy = true;
+  try {
+    var url = cfg.api + '/repos/' + cfg.repo + '/actions/workflows/sources.yml/runs?per_page=6&branch=' + encodeURIComponent(cfg.branch);
+    var r = await fetch(url, { headers: ghHeaders(), cache: 'no-store' });
+    var body = await r.json().catch(function () { return null; });
+    if (!r.ok) throw ghError(r, body);
+    RUNS.items = (body && body.workflow_runs) || [];
+    RUNS.err = null;
+  } catch (e) {
+    RUNS.err = (e && e.text) || 'مش قادر أقرا دورات التشغيل.';
+  }
+  RUNS.busy = false;
+  RUNS.loaded = true;
+  renderFixedSources();
+  scheduleRunsRefresh();
+}
+function scheduleRunsRefresh() {
+  if (RUNS.timer) { clearTimeout(RUNS.timer); RUNS.timer = null; }
+  var live = (RUNS.items || []).some(function (x) { return x && x.status !== 'completed'; });
+  if (!live || !q('#fixedSources')) return;
+  RUNS.timer = setTimeout(function () { loadRuns(true); }, 20000);
+}
+function runsCard() {
+  if (!configured()) return '';
+  if (RUNS.err) {
+    return '<div class="card"><div class="card-h"><label>آخر الدورات</label></div>' +
+      '<p class="note" style="margin:0;color:#8f2318">' + esc(RUNS.err) + '</p>' +
+      '<button class="mini" style="margin-top:10px" onclick="loadRuns(true)">جرّب تاني</button></div>';
+  }
+  if (!RUNS.loaded) {
+    loadRuns();
+    return '<div class="card"><div class="card-h"><label>آخر الدورات</label></div><p class="note" style="margin:0">بقرا آخر الدورات…</p></div>';
+  }
+  var items = RUNS.items || [];
+  if (!items.length) {
+    return '<div class="card"><div class="card-h"><label>آخر الدورات</label></div><p class="note" style="margin:0">مفيش دورة اتشغلت لسه.</p></div>';
+  }
+  var rows = items.map(function (x) {
+    var liveRun = x.status !== 'completed';
+    var dur = fmtDur(x.created_at, liveRun ? new Date().toISOString() : x.updated_at);
+    return '<li class="row"><span class="ava blue">' + runMark(x.status, x.conclusion) + '</span>' +
+      '<div class="row-main"><b>دورة ' + esc(String(x.run_number || '؟')) + ' — ' + esc(runStatusText(x.status, x.conclusion)) + '</b>' +
+        '<span>' + esc(fmtWhenShort(x.created_at) || '—') + (dur ? ' · ' + (liveRun ? 'شغالة من ' : 'خدت ') + esc(dur) : '') + '</span></div>' +
+      '<a class="pill" href="' + esc(x.html_url || '#') + '" target="_blank" rel="noopener">اللوج</a></li>';
+  }).join('');
+  var live = items.some(function (x) { return x.status !== 'completed'; });
+  return '<div class="card"><div class="card-h"><label>آخر الدورات</label><span class="hint">' +
+      (live ? 'شغالة — بيتحدّث لوحده' : 'آخر ' + items.length) + '</span></div>' +
+    '<ul class="rows">' + rows + '</ul>' +
+    '<div class="sheet-acts" style="margin-top:6px"><button class="btn ghost" onclick="loadRuns(true)">حدّث</button></div></div>';
+}
+
 function renderFixedSources() {
-  var el = cq('#fixedSources');
+  var el = q('#fixedSources');   // الكارت بقى في شاشة الطابور، مش جوه تاب تليجرام
   if (!el) return;
   var head = '<div class="card-h"><label>المصادر الثابتة</label><span class="hint">' + srcList().length + '</span></div>';
   if (!configured()) {
@@ -932,12 +1016,12 @@ function renderFixedSources() {
       '</div>' +
     '</article>';
   }).join('');
-  el.innerHTML = '<div class="card">' + head +
+  el.innerHTML = runsCard() + '<div class="card">' + head +
     '<label class="fld" style="margin:0 0 2px"><span>عدد الملفات الافتراضي في الدورة</span>' +
       '<input id="perRunInput" dir="ltr" inputmode="numeric" value="' + esc(String(perRun())) + '" onchange="setPerRun(this.value)"></label>' +
     '<p class="note" style="margin:0">كل مصدر ليه صفوفه: الوجهة والتعليق والرياكشن وعدد الملفات — اضغط على أي صف تعدّله. الأرقام وآخر خطأ بيكتبهم جوب المصادر في fixed-sources.json.</p></div>' +
     (list.length ? '<div class="steps">' + rows + '</div>'
-      : '<div class="card"><p class="note" style="margin:0">مفيش مصادر ثابتة لسه. الصق لينك قناة (t.me/اسم) فوق واضغط «أضف».</p></div>');
+      : '<div class="card"><p class="note" style="margin:0">مفيش مصادر ثابتة لسه. الصق لينك قناة (t.me/اسم) في تاب «تليجرام» واضغط «أضف للطابور».</p></div>');
 }
 
 /* ---------- تشغيل مصدر واحد: معاينة (dry) أو دورة حقيقية ---------- */
@@ -952,6 +1036,10 @@ async function runSource(id, dry) {
     });
     if (r.status === 204 || r.ok) {
       toast(dry ? 'اتشغلت معاينة للمصدر — مفيش نسخ ولا كتابة' : 'اتشغلت دورة للمصدر — النتيجة هتظهر في العدّاد');
+      // الدورة بتظهر في جيت هاب بعد ثانية أو اتنين — بنسأل مرتين عشان كارت
+      // «آخر الدورات» ما يفضلش قديم بعد ما تدوس الزرار.
+      setTimeout(function () { loadRuns(true); }, 2500);
+      setTimeout(function () { loadRuns(true); }, 9000);
       return;
     }
     var b = await r.json().catch(function () { return null; });
@@ -1242,7 +1330,7 @@ function renderParseCard() {
   el.innerHTML = '<div class="card"><div class="card-h"><label>اللي هيتعمل</label><span class="hint">' +
       posts + ' بوست · ' + chans + ' قناة' + (badN ? ' · ' + badN + ' مرفوض' : '') + '</span></div>' +
     '<ul class="rows">' + rows + '</ul>' +
-    (chans ? '<p class="note">القناة بتتسجل في «المصادر الثابتة» تحت، وبتنزل على وجهتها كل دورة لحد ما توقفها.</p>' : '') +
+    (chans ? '<p class="note">القناة بتتسجل في «المصادر الثابتة» — هتلاقيها في شاشة «الطابور» فوق، وبتنزل على وجهتها كل دورة لحد ما توقفها.</p>' : '') +
     (badN ? '<p class="note" style="color:#8f2318">السطر المرفوض بيفضل في الخانة ومش بيدخل الطابور.</p>' : '') +
     '</div>';
 }
@@ -1259,7 +1347,7 @@ function renderCompose() {
     '<input id="destInput" dir="auto" list="destList" oninput="onDraft(\'dest\', this.value)" value="' + esc(d.dest || '') + '" placeholder="' + (dests.length ? esc(dests[0]) : 'اسم القناة أو المجموعة') + '">' +
     '<datalist id="destList">' + destOpts + '</datalist></label>';
 
-  var sourcesHtml = isTg ? '<div id="fixedSources"></div>' : '';
+  var sourcesHtml = '';
 
   var target = isTg ? '#composeBox' : '#composeBoxWeb';
   q(target).innerHTML =
@@ -1286,7 +1374,6 @@ function renderCompose() {
   updatePasteCount();
   renderTypeHint();
   renderParseCard();
-  if (isTg) renderFixedSources();
   var ta = cq('#pasteBox');
   ta.addEventListener('input', function () {
     var n = ta.value.split('\n').filter(function (l) { return l.trim(); }).length;
@@ -1364,9 +1451,11 @@ function renderQueue() {
     return;
   }
   if (!links().length) {
-    box.innerHTML = '<div class="card"><div class="card-h"><label>الطابور</label></div>' +
+    box.innerHTML = '<div id="fixedSources"></div>' +
+      '<div class="card"><div class="card-h"><label>الطابور</label></div>' +
       '<p class="note" style="margin:0">' + (state.missing ? 'ملف الطابور لسه مش موجود في الريبو. أول لينك هيعمله.' : 'الطابور فاضي.') + '</p>' +
       '<button class="mini pri" style="margin-top:10px" onclick="setTab(\'telegram\')">روح للينكات</button></div>';
+    renderFixedSources();
     return;
   }
   var chain = '<div class="chain"><span class="chain-lbl-in">التنفيذ</span>' +
@@ -1405,8 +1494,9 @@ function renderQueue() {
     '</article>';
   }).join('');
 
-  box.innerHTML = chain + rows +
+  box.innerHTML = '<div id="fixedSources"></div>' + chain + rows +
     '<p class="note center">الأرقام دي متسجلة في ملف الطابور نفسه. اللي مش متسجل بيظهر «—» مش صفر.</p>';
+  renderFixedSources();
 }
 
 function renderDetail() {
