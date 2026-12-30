@@ -1735,14 +1735,15 @@ function renderQueue() {
         '<span class="resume-t">' + (num(l.resume_item) != null ? 'هيكمّل من عنصر <b>' + num(l.resume_item) + '</b>' : 'مش متسجل هيكمّل منين') + '</span>' +
       '</div>' +
       (failed ? '<p class="err"><svg viewBox="0 0 24 24"><path d="M12 8v5M12 17h.01"/><circle cx="12" cy="12" r="9"/></svg>السبب: ' + esc(reason || 'مش متسجل') + '</p>' : '') +
-      '<div class="acts">' +
+      '<div class="acts g2">' +
         (failed
-          ? '<button class="btn sm" onclick="act(\'' + esc(l.id) + '\',\'retry\')">إعادة المحاولة</button>'
-          : '<button class="btn sm ghost" onclick="act(\'' + esc(l.id) + '\',\'first\')">قدّم</button>') +
+          ? '<button class="btn sm" onclick="act(\'' + esc(l.id) + '\',\'retry\')">جرّب تاني</button>'
+          : '<button class="btn sm" onclick="act(\'' + esc(l.id) + '\',\'first\')">قدّم</button>') +
+        '<button class="btn sm ghost" onclick="act(\'' + esc(l.id) + '\',\'remove\')">شيل من الطابور</button>' +
         '<button class="btn sm ghost" onclick="previewUrl(\'' + esc(String(l.url || '').replace(/'/g, '')) + '\')">معاينة</button>' +
-        '<button class="btn sm ghost" onclick="act(\'' + esc(l.id) + '\',\'remove\')">شيل</button>' +
-        '<button class="dest" onclick="openDest(\'' + esc(l.id) + '\')">' + (dname ? 'الوجهة: ' + esc(dname) : 'اختار الوجهة') + ' ▾</button>' +
+        '<button class="btn sm ghost" onclick="openDest(\'' + esc(l.id) + '\')">الوجهة' + (dname ? ' ▾' : ' ▾') + '</button>' +
       '</div>' +
+      (dname ? '<p class="srcline">الوجهة: ' + esc(dname) + '</p>' : '') +
     '</article>';
   }).join('');
 
