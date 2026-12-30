@@ -2571,6 +2571,8 @@ function boot() {
       if (Telegram.WebApp.colorScheme === 'dark') document.documentElement.classList.add('dark');
     } catch (e) { }
   }
+  // v20261230d: لينك مباشر للإعداد — ?setup=1 بيفتح شاشة التوكن على طول
+  try { if (new URLSearchParams(location.search).get('setup') === '1') { state.view = 'setup'; render(); return; } } catch (e) { }
   if (!configured()) { state.view = 'setup'; render(); return; }
   load(false);
 }
