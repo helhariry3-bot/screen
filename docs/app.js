@@ -742,7 +742,7 @@ function destOptionsHtml() {
     var v = String(d.id);
     if (seen[v]) return;
     seen[v] = 1;
-    out.push('<option value="' + esc(v) + '">' + esc(d.name || '') + '</option>');
+    out.push('<option value="' + esc(v) + '" label="' + esc(d.name || '') + '">' + esc(d.name || '') + '</option>');
   });
   destinations().forEach(function (d) {
     if (seen[String(d)]) return;
@@ -1103,7 +1103,14 @@ async function resumeSource(id) {
 
 function srcLang(x) { return (x && (x.lang || x.language)) || null; }
 function srcTime(x) { return (x && (x.window || x.schedule || x.time)) || null; }
-function capModeText(m) { return m === 'o' ? 'نفس نص البوست' : (m === 'n' ? 'بدون نص' : 'مش متسجل'); }
+function capModeText(m) {
+  if (m === 'o') return 'نفس نص البوست';
+  if (m === 'n') return 'بدون نص';
+  if (m === 'c') return 'التعليق اللي كتبته';
+  if (m === 'f') return 'تعليق الوجهة الثابت';
+  if (m === 'm') return 'نص البوست + تعليقي';
+  return 'مش متسجل';
+}
 function destText(t) { return t ? destName(t) : 'مش متحددة'; }
 
 function srcKv(label, value, onclick, ltr) {
@@ -1449,28 +1456,87 @@ var srcEdit = null;
    المصدر، فلو نفس الوجهة ليها كذا مصدر تتكتب كذا مرة. دلوقتي بيتحفظ في
    doc.captions مفتاحه الوجهة، وبيتكتب على المصدر كمان عشان جوب المصادر
    يفضل شغال زي ما هو. */
+var CAPS_PATH = 'captions.json';
+var CAPS = { data: null, sha: null, loaded: false, busy: false };
+
+async function loadCaps(force) {
+  if (!configured()) { CAPS.loaded = true; return; }
+  if (CAPS.busy || (CAPS.loaded && !force)) return;
+  CAPS.busy = true;
+  try {
+    var url = cfg.api + '/repos/' + cfg.repo + '/contents/' + CAPS_PATH + '?ref=' + encodeURIComponent(cfg.branch) + '&t=' + Date.now();
+    var r = await fetch(url, { headers: ghHeaders(), cache: 'no-store' });
+    if (r.status === 404) { CAPS.data = null; CAPS.sha = null; }
+    else {
+      var body = await r.json();
+      CAPS.data = JSON.parse(b64decode(body.content));
+      CAPS.sha = body.sha || null;
+    }
+  } catch (e) { /* مش حرج */ }
+  CAPS.busy = false; CAPS.loaded = true;
+}
+
+async function writeCaps(dest, mode, text) {
+  if (!configured()) return;
+  await loadCaps();
+  var doc = (CAPS.data && typeof CAPS.data === 'object') ? CAPS.data : { general: '', dests: {}, history: {} };
+  doc.dests = (doc.dests && typeof doc.dests === 'object') ? doc.dests : {};
+  var k = String(dest || '');
+  if (!k) return;
+  if (!text && mode !== 'o') delete doc.dests[k];
+  else doc.dests[k] = { mode: mode, text: text || '' };
+  var payload = {
+    message: 'captions: ' + k + ' from mini app',
+    content: b64encode(JSON.stringify(doc, null, 2)),
+    branch: cfg.branch
+  };
+  if (CAPS.sha) payload.sha = CAPS.sha;
+  var r = await fetch(cfg.api + '/repos/' + cfg.repo + '/contents/' + CAPS_PATH, {
+    method: 'PUT',
+    headers: Object.assign({ 'Content-Type': 'application/json' }, ghHeaders()),
+    body: JSON.stringify(payload)
+  });
+  var body = await r.json().catch(function () { return null; });
+  if (!r.ok) throw ghError(r, body);
+  CAPS.data = doc;
+  CAPS.sha = body && body.content ? body.content.sha : CAPS.sha;
+}
+
+/* التعليق: الأولوية لملف البوت (captions.json)، بعده ملف الشاشة، بعده تعليق المصدر */
+function captionFor(target, x) {
+  var k = String(target || '');
+  var bot = CAPS.data && CAPS.data.dests && CAPS.data.dests[k];
+  if (bot && (bot.text || bot.mode === 'o')) return { mode: bot.mode === 'o' ? 'o' : 'n', text: bot.text || '', src: 'bot' };
+  var c = destCaptions()[k];
+  if (c && typeof c === 'object') return { mode: c.mode === 'o' ? 'o' : 'n', text: c.text || '', src: 'app' };
+  if (x && (x.caption || x.caption_mode)) return { mode: x.caption_mode === 'o' ? 'o' : 'n', text: x.caption || '', src: 'src' };
+  return { mode: 'n', text: '', src: '' };
+}
+
 function destCaptions() {
   var d = srcDoc().captions;
   return (d && typeof d === 'object') ? d : {};
 }
-function captionFor(target, x) {
-  var c = destCaptions()[String(target || '')];
-  if (c && typeof c === 'object') {
-    return { mode: c.mode === 'o' ? 'o' : 'n', text: c.text || '' };
-  }
-  return { mode: (x && x.caption_mode === 'o') ? 'o' : 'n', text: (x && x.caption) || '' };
-}
 function loadCaptionFor(target) {
+  target = resolveDestName(target || '');
   var x = srcList().filter(function (s) { return s.id === srcEdit; })[0] || {};
   var c = captionFor(target, x);
   var fld = q('#srcCaption');
-  if (fld) fld.value = c.text;
+  if (fld) {
+    fld.value = c.text;
+    fld.oninput = function () {
+      var on = q('#srcCapMode .chip.on');
+      if (this.value.trim() && on && on.dataset.m === 'n') pickCapMode('c');
+    };
+  }
   pickCapMode(c.mode);
+  var hint = q('#srcCapHint');
+  if (hint) hint.textContent = capModeText(c.mode);
   var lbl = q('#srcCapDest');
   if (lbl) {
     // الآيدي بيتعرض في bdi عشان علامة السالب ما تقفزش في وسط الكلام العربي
     lbl.textContent = target
-      ? 'تعليق الوجهة المختارة فوق'
+      ? ('تعليق الوجهة المختارة فوق' + (c.src === 'bot' ? ' — من البوت' : c.src === 'app' ? ' — محفوظ من الشاشة' : c.src === 'src' ? ' — من إعداد المصدر' : ' — مفيش تعليق محفوظ'))
       : 'التعليق — اختار الوجهة الأول';
   }
 }
@@ -1481,7 +1547,8 @@ function openSrc(id) {
   srcEdit = id;
   q('#srcTitle').textContent = x.handle || x.chat || x.url || 'إعداد المصدر';
   q('#srcTitle').setAttribute('dir', 'auto');
-  q('#srcTarget').value = x.target || '';
+  q('#srcTarget').value = x.target ? (DEST_NAMES[String(x.target)] || x.target) : '';
+  q('#srcTarget').setAttribute('dir', 'auto');
 
   q('#srcReaction').value = x.reaction || '';
   q('#srcPerRun').value = String(num(x.per_run) || perRun());
@@ -1491,12 +1558,15 @@ function openSrc(id) {
   q('#srcEmojis').innerHTML = ['🔥', '❤️', '👍', '😍', '🎉', '👌'].map(function (e) {
     return '<button class="mini" style="height:34px;padding:0 10px" onclick="setReaction(\'' + e + '\')">' + e + '</button>';
   }).join('');
+  loadCaps().then(function () { loadCaptionFor(q('#srcTarget') ? q('#srcTarget').value.trim() : (x.target || '')); });
   loadCaptionFor(x.target || '');
   q('#srcWrap').classList.add('on');
   document.body.classList.add('sheetOn');
 }
 function pickCapMode(m) {
   qa('#srcCapMode .chip').forEach(function (c) { c.classList.toggle('on', c.dataset.m === m); });
+  var hint = q('#srcCapHint');
+  if (hint) hint.textContent = capModeText(m);
 }
 function setReaction(e) { q('#srcReaction').value = e; }
 function closeSrc() { q('#srcWrap').classList.remove('on'); document.body.classList.remove('sheetOn'); srcEdit = null; }
@@ -1504,7 +1574,7 @@ function closeSrc() { q('#srcWrap').classList.remove('on'); document.body.classL
 async function saveSrc() {
   var id = srcEdit;
   if (!id) return;
-  var target = q('#srcTarget').value.trim();
+  var target = resolveDestName(q('#srcTarget').value.trim());
   if (target) rememberDest(target);   // وجهة المصدر تتحفظ في قايمة الوجهات زي وجهات الطابور
   var caption = q('#srcCaption').value.trim();
   var reaction = q('#srcReaction').value.trim();
@@ -1531,6 +1601,7 @@ async function saveSrc() {
       });
       return doc;
     }, 'sources: edit ' + id);
+    if (target) { try { await writeCaps(target, mode, caption); } catch (e) { toast('التعليق مش اتحفظ في ملف البوت — المصدر اتحفظ'); } }
     renderFixedSources();
     toast('إعداد المصدر اتحفظ');
   } catch (e) {
@@ -1616,7 +1687,7 @@ async function addSourcesFrom(parsed, type, dest) {
   return { added: added.length, dup: dup };
 }
 
-var PAGE_VER = 'v4j';
+var PAGE_VER = 'v4o';
 /* v3m: تنزيل كل ملفات الريبو — بيتبني في المتصفح من شجرة الريبو
    (الطريقة القديمة كانت بتحوّل لسيرفر تاني مش بيسمح للمتصفح، فكانت بتفشل دايمًا) */
 var CRC_TBL = (function () {
