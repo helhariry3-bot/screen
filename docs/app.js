@@ -112,6 +112,15 @@ function srcTypeLabel(t) {
 }
 
 /* اسم مختصر للسطر: رقم البوست لو تليجرام، وإلا اسم الموقع */
+/* بصمة اللينك زي السيرفر بالظبط (queue_cli.url_key) — عشان التحذير يطابق اللي هيحصل فعلًا */
+function urlKeyOf(u) {
+  var s = String(u || '').trim();
+  var m = s.match(/t\.me\/c\/(\d+)\/(\d+)/);
+  if (m) return 'tg:' + m[1] + ':' + m[2];
+  m = s.match(/tiktok\.com\/@[^\/]+\/video\/(\d+)/);
+  if (m) return 'tt:' + m[1];
+  return 'url:' + s.split('?')[0].split('#')[0].replace(/\/+$/, '').toLowerCase();
+}
 function rowLabel(u) {
   var s = String(u || '');
   var m = s.match(/t\.me\/(?:c\/)?[^\/]+\/(\d+)/);
@@ -459,6 +468,7 @@ async function loadLedger(force) {
   }
   LEDGER.busy = false; LEDGER.loaded = true;
   if (state.view === 'ledger') renderLedger();
+  renderParseCard();          // التحذير في خانة اللزق محتاج السجل
 }
 
 function ledgerFilter(e) {
@@ -1410,7 +1420,7 @@ async function addSourcesFrom(parsed, type, dest) {
   return { added: added.length, dup: dup };
 }
 
-var PAGE_VER = 'v3q';
+var PAGE_VER = 'v3r';
 /* v3m: تنزيل كل ملفات الريبو — بيتبني في المتصفح من شجرة الريبو
    (الطريقة القديمة كانت بتحوّل لسيرفر تاني مش بيسمح للمتصفح، فكانت بتفشل دايمًا) */
 var CRC_TBL = (function () {
@@ -1632,6 +1642,51 @@ function renderChips() {
   renderParseCard();
 }
 
+/* لينك البوست بأي شكل من صوره (t.me/c رقم/بوست مالوش url جاهز في التحليل) */
+function postUrlOf(p) {
+  if (p && p.url) return p.url;
+  if (p && p.chat && p.post) return 'https://t.me/c/' + String(p.chat).replace(/^-100/, '') + '/' + p.post;
+  if (p && p.handle && p.post) return 'https://t.me/' + String(p.handle).replace(/^@/, '') + '/' + p.post;
+  return '';
+}
+
+/* السطر ده اتعمل قبل كده؟ بنبص في الطابور وفي السجل — قبل ما يتبعت أي طلب */
+function dupInfo(p) {
+  if (p.kind === 'channel') {
+    var reg = sourceForUrl(p.url) || null;
+    if (!reg && p.handle) {
+      var list = (SRC.data && SRC.data.sources) || [];
+      for (var i = 0; i < list.length; i++) {
+        var h = String(list[i].handle || '').replace(/^@/, '').toLowerCase();
+        if (h && h === String(p.handle).replace(/^@/, '').toLowerCase()) { reg = list[i]; break; }
+      }
+    }
+    if (!reg && p.chat) {
+      var l2 = (SRC.data && SRC.data.sources) || [];
+      for (var k = 0; k < l2.length; k++) {
+        if (String(l2[k].chat || '') === String(p.chat) || String(l2[k].chat_id || '') === String(p.chat)) { reg = l2[k]; break; }
+      }
+    }
+    if (reg) return { kind: 'src', text: 'المصدر ده متسجل بالفعل في المصادر الثابتة (' + (reg.title || reg.handle || reg.chat) + ') — بينزل لوحده كل دورة' };
+    return null;
+  }
+  if (p.kind !== 'post') return null;
+  var key = urlKeyOf(postUrlOf(p));
+  var q = links().filter(function (l) { return urlKeyOf(l.url) === key; })[0];
+  if (q) {
+    var st = stateAr(q.state);
+    if (st === 'اترفع') return { kind: 'led', text: 'اللينك ده اتنزّل قبل كده ✓' };
+    if (st === 'فشل') return { kind: 'q', text: 'اللينك ده فشل قبل كده — لو دخّلته تاني هيتعاد مرة' };
+    if (st === 'محجوب') return { kind: 'q', text: 'اللينك ده محجوب قبل كده — مش هينزل' };
+    return { kind: 'q', text: 'اللينك ده لسه في الطابور — حالته: ' + st };
+  }
+  var ent = ((LEDGER.data && LEDGER.data.entries) || []).filter(function (e) { return urlKeyOf(e.url) === key; })[0];
+  if (ent) {
+    return { kind: 'led', text: ent.state === 'done' ? 'اللينك ده اتنزّل قبل كده ✓' : 'اللينك ده فشل قبل كده — لو دخل تاني هيتعاد' };
+  }
+  return null;
+}
+
 /* كارت «اللي هيتعمل»: كل سطر ونوعه والسبب لو اترفض — قبل أي طلب للسيرفر */
 function renderParseCard() {
   var el = cq('#parseCard');
@@ -1646,7 +1701,9 @@ function renderParseCard() {
       '<p class="note" style="margin:0">الصق بوست (t.me/اسم/رقم) أو قناة (t.me/اسم). البوست بيتعمل مرة واحدة، والقناة بتتسجل مصدر ثابت بينسخ منها من ورا لقدام.</p></div>';
     return;
   }
+  if (!LEDGER.loaded && configured()) loadLedger(false);
   var rows = list.map(function (p) {
+    var dup = dupInfo(p);
     var sub;
     if (p.kind === 'channel') {
       sub = (p.invite ? 'مصدر ثابت (لينك دعوة) · ' : 'مصدر ثابت · ') +
@@ -1660,6 +1717,8 @@ function renderParseCard() {
     } else {
       sub = esc(p.reason || 'مرفوض');
     }
+    if (dup) sub += '<br><span style="color:' + (dup.kind === 'src' ? '#8a6d1f' : '#0e7d5a') + '">' +
+      (dup.kind === 'src' ? '⚠︎ ' : '') + esc(dup.text) + '</span>';
     var mark = (p.kind === 'post') ? '↗' : (p.kind === 'channel' ? '≡' : '!');
     return '<li class="row"><span class="ava blue">' + mark + '</span>' +
       '<div class="row-main"><b dir="ltr" style="text-align:left;white-space:normal;word-break:break-all">' + esc(p.label || p.raw) + '</b>' +
