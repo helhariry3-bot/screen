@@ -288,6 +288,7 @@ var FILTERS = { loaded: false, busy: false, data: null, err: null, missing: fals
 
 var DEST_NAMES = {
   '-1006013300556': 'قناة النشر',
+  '-1005999085355': 'My_Fav',
   '-1005678284638': 'أرشيف النسخ',
   '-1006087976536': 'طلبات النسخ'
 };
@@ -987,18 +988,25 @@ function liveCounts(x) {
   if (x.chat) keys.push('/' + String(x.chat).replace(/^-100/, '') + '/');
   if (x.chat_id) keys.push('/' + String(x.chat_id).replace(/^-100/, '') + '/');
   if (!keys.length) return null;
-  var done = 0, failed = 0, queued = 0, last = null;
+  var done = 0, failed = 0, queued = 0, last = null, other = {}, otherN = 0;
+  var want = String(x.target || '').trim();
   links().forEach(function (l) {
     var u = String(l.url || '');
     var hit = false;
     for (var i = 0; i < keys.length; i++) { if (u.indexOf(keys[i]) > -1) { hit = true; break; } }
     if (!hit) return;
     var st = stateAr(l.state);
-    if (st === 'اترفع') { done++; if (!last || String(l.updated_at || '') > last) last = l.updated_at || null; }
+    if (st === 'اترفع') {
+      // «اتنشر» معناها اتنشر في الوجهة المتفق عليها — اللي راح وجهة تانية بيتحسب لوحده
+      var t = String(l.destination || '').trim();
+      if (want && t && t !== want) { other[t] = (other[t] || 0) + 1; otherN++; }
+      else done++;
+      if (!last || String(l.updated_at || '') > last) last = l.updated_at || null;
+    }
     else if (st === 'فشل' || st === 'محجوب') failed++;
     else if (st === 'مستني' || st === 'بيتنزل') queued++;
   });
-  return { done: done, failed: failed, queued: queued, last: last };
+  return { done: done, failed: failed, queued: queued, last: last, other: other, otherN: otherN };
 }
 
 function srcRuntime(x) {
@@ -1007,6 +1015,7 @@ function srcRuntime(x) {
   if (live && (live.done || live.failed || live.queued)) {
     return {
       done: live.done, failed: live.failed, queued: live.queued,
+      other: live.other || {}, otherN: live.otherN || 0,
       remaining: (matched != null) ? Math.max(0, matched - live.done - live.failed - live.queued) : null,
       matched: matched,
       last: live.last || x.last_run_at || null, live: true
@@ -1176,6 +1185,33 @@ async function setDry(v) {
   finally { busy(false); }
 }
 
+var SRC_NAMES = { map: {}, loaded: false, busy: false };
+async function loadSrcNames() {
+  if (SRC_NAMES.loaded || SRC_NAMES.busy || !configured()) return;
+  SRC_NAMES.busy = true;
+  try {
+    var doc = await readPreviewFile();
+    var m = {};
+    ((doc && doc.items) || []).forEach(function (it) {
+      if (!it || !it.title) return;
+      var t = String(it.url || '');
+      var mc = /t\.me\/c\/(\d+)\//.exec(t); if (mc) m['c' + mc[1]] = it.title;
+      var mh = /t\.me\/([A-Za-z0-9_]+)/.exec(t); if (mh) m[mh[1].replace(/^@/, '')] = it.title;
+    });
+    SRC_NAMES.map = m;
+  } catch (e) { /* الاسم مش حرج — بيفضل اليوزر */ }
+  SRC_NAMES.loaded = true; SRC_NAMES.busy = false;
+  if (state.view === 'telegram' || state.view === 'queue') renderFixedSources();
+}
+function srcTitle(x) {
+  if (x && x.title) return x.title;
+  var h = String((x && x.handle) || '').replace(/^@/, '');
+  if (h && SRC_NAMES.map[h]) return SRC_NAMES.map[h];
+  var c = String((x && x.chat) || '').replace(/^-100/, '');
+  if (c && SRC_NAMES.map['c' + c]) return SRC_NAMES.map['c' + c];
+  return null;
+}
+
 function renderFixedSources() {
   var el = q('#fixedSources');   // الكارت بقى في شاشة الطابور، مش جوه تاب تليجرام
   if (!el) return;
@@ -1202,7 +1238,8 @@ function renderFixedSources() {
     var rt = srcRuntime(x);
     var on = x.enabled !== false;
     var doneAll = !!x.finished;
-    var name = x.title || x.handle || x.chat || x.url || 'مصدر';
+    var name = srcTitle(x) || x.handle || x.chat || x.url || 'مصدر';
+    if (!srcTitle(x)) loadSrcNames();
     var numId = String(x.chat_id || (x.chat && /^-?\d+$/.test(String(x.chat)) ? x.chat : '') || '');
     var handleTxt = x.handle || (x.chat && !numId ? String(x.chat) : '');
     // الاسم فوق، وتحته الرقم واليوزر — وما نكررش اللي هو أصلًا مكتوب فوق
@@ -1218,11 +1255,17 @@ function renderFixedSources() {
           '<span class="ct d">اتنشر ' + (cDone == null ? '—' : cDone) + '</span>' +
           '<span class="ct">مستني ' + (cWait == null ? '—' : cWait) + '</span>' +
           '<span class="ct' + (cFail ? ' f' : '') + '">فشل ' + (cFail == null ? '—' : cFail) + '</span>' +
+          (rt && rt.otherN ? '<span class="ct f">في وجهة قديمة ' + rt.otherN + '</span>' : '') +
           '<span class="ct' + (cRem === 0 ? '' : ' z') + '">باقي في القناة ' + (cRem == null ? '—' : cRem) + '</span>' +
           (cLast ? '<span class="ct">آخر دورة ' + esc(cLast) + '</span>' : '') + '</div>' +
           (rt.live && rt.matched != null
             ? '<p class="srcline" style="margin:6px 0 0">من الطابور لحظة الفتح. مجموع القناة ' + rt.matched + ' = اتنشر ' + (cDone == null ? '—' : cDone) + ' + مستني ' + (cWait == null ? '—' : cWait) + ' + فشل ' + (cFail == null ? '—' : cFail) + ' + باقي ' + (cRem == null ? '—' : cRem) + '.</p>'
-            : (rt.live ? '<p class="srcline" style="margin:6px 0 0">من الطابور لحظة الفتح. مجموع القناة لسه مش متسجل، فمفيش «باقي» يتحسب.</p>' : ''))
+            : (rt.live ? '<p class="srcline" style="margin:6px 0 0">من الطابور لحظة الفتح. مجموع القناة لسه مش متسجل، فمفيش «باقي» يتحسب.</p>' : '')) +
+          (rt && rt.otherN
+            ? '<p class="srcline" style="margin:6px 0 0;color:#8f2318">' + rt.otherN + ' نسخة اتنشرت في ' +
+              esc(Object.keys(rt.other).map(function (t) { return destName(t) + ' (' + rt.other[t] + ')'; }).join(' · ')) +
+              ' قبل ما الوجهة تتصلح — مش في قناتك الحالية، ومسجلة «اتنشر» في السجل.</p>'
+            : '')
       : '<p class="srcline" style="margin:8px 0 0">لسه مفيش أرقام للمصدر ده — بتظهر أول ما دورة تخلص.</p>';
     var confirm = SRC.confirm === x.id;
     var stTxt = doneAll ? 'خلص' : (on ? 'مفعّل' : 'موقوف');
@@ -1501,11 +1544,16 @@ async function removeSource(id, confirm) {
 
 async function addSourcesFrom(parsed, type, dest) {
   var added = [], dup = 0;
+  var newTypes = type ? [normSrcType(type)] : ALL_MEDIA.slice();
+  var tkey = function (arr) { return (arr && arr.length ? arr : ALL_MEDIA).slice().sort().join(','); };
   await writeSources(function (doc) {
     doc.sources = doc.sources || [];
     parsed.forEach(function (p) {
+      // نفس القناة مرتين مسموحة لو النوع مختلف (فيديو لوحده، وصور لوحدها)
       var exists = doc.sources.some(function (x) {
-        return x && ((p.handle && x.handle === p.handle) || (p.chat && x.chat === p.chat) || (p.url && x.url === p.url));
+        var same = x && ((p.handle && x.handle === p.handle) || (p.chat && x.chat === p.chat) || (p.url && x.url === p.url));
+        if (!same) return false;
+        return tkey(x.types) === tkey(newTypes);
       });
       if (exists) { dup++; return; }
       doc.sources.push({
@@ -1514,7 +1562,7 @@ async function addSourcesFrom(parsed, type, dest) {
         url: p.url || (p.handle ? 'https://t.me/' + String(p.handle).replace(/^@/, '') : null),
         handle: p.handle || null,
         chat: p.chat || null,
-        types: type ? [normSrcType(type)] : ALL_MEDIA.slice(),
+        types: newTypes.slice(),
         target: dest || null,
         per_run: perRun(),
         enabled: true,
@@ -1528,7 +1576,7 @@ async function addSourcesFrom(parsed, type, dest) {
   return { added: added.length, dup: dup };
 }
 
-var PAGE_VER = 'v3x';
+var PAGE_VER = 'v4a';
 /* v3m: تنزيل كل ملفات الريبو — بيتبني في المتصفح من شجرة الريبو
    (الطريقة القديمة كانت بتحوّل لسيرفر تاني مش بيسمح للمتصفح، فكانت بتفشل دايمًا) */
 var CRC_TBL = (function () {
