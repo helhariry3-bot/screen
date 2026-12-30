@@ -592,6 +592,8 @@ var MAP_STATE = { queued: 'queued', running: 'downloading', done: 'uploaded', fa
 
 function toUI(j) {
   var d = (j && typeof j.detail === 'object' && j.detail) ? j.detail : {};
+  // بعض المهام القديمة detail بتاعها نص مش كائن — السبب كان بيضيع تمامًا في الشاشة
+  var dtext = (j && typeof j.detail === 'string') ? j.detail : '';
   return {
     id: j.id,
     seq: j.seq,
@@ -605,7 +607,7 @@ function toUI(j) {
     attempts: j.attempts,
     executor: j.executor,
     error_class: j.error_class,
-    error: d.error || null,
+    error: d.error || dtext || null,
     created_at: j.created_at,
     updated_at: j.updated_at,
     items_total: d.items_total,
@@ -709,7 +711,8 @@ function destOptionsHtml() {
   destinations().forEach(function (d) {
     if (seen[String(d)]) return;
     seen[String(d)] = 1;
-    out.push('<option value="' + esc(String(d)) + '"></option>');
+    var nm = destName(d);
+    out.push('<option value="' + esc(String(d)) + '"' + (nm && nm !== String(d) ? ' label="' + esc(nm) + '"' : '') + '></option>');
   });
   return out.join('');
 }
@@ -1420,7 +1423,7 @@ async function addSourcesFrom(parsed, type, dest) {
   return { added: added.length, dup: dup };
 }
 
-var PAGE_VER = 'v3r';
+var PAGE_VER = 'v3s';
 /* v3m: تنزيل كل ملفات الريبو — بيتبني في المتصفح من شجرة الريبو
    (الطريقة القديمة كانت بتحوّل لسيرفر تاني مش بيسمح للمتصفح، فكانت بتفشل دايمًا) */
 var CRC_TBL = (function () {
@@ -1698,7 +1701,9 @@ function renderParseCard() {
   var destTxt = dest ? destName(dest) : 'الوجهة الأساسية';
   if (!list.length) {
     el.innerHTML = '<div class="card"><div class="card-h"><label>اللي هيتعمل</label><span class="hint">لسه مفيش لينكات</span></div>' +
-      '<p class="note" style="margin:0">الصق بوست (t.me/اسم/رقم) أو قناة (t.me/اسم). البوست بيتعمل مرة واحدة، والقناة بتتسجل مصدر ثابت بينسخ منها من ورا لقدام.</p></div>';
+      '<p class="note" style="margin:0">' + (isTg
+        ? 'الصق بوست (t.me/اسم/رقم) أو قناة (t.me/اسم). البوست بيتعمل مرة واحدة، والقناة بتتسجل مصدر ثابت بينسخ منها من ورا لقدام.'
+        : 'الصق لينك أي موقع (فيديو، صور، ملف). اللينك بيتعمل مرة واحدة على الوجهة اللي تحت.') + '</p></div>';
     return;
   }
   if (!LEDGER.loaded && configured()) loadLedger(false);
@@ -1746,7 +1751,7 @@ function renderCompose() {
   var dests = destinations();
   var destOpts = destOptionsHtml();
   var destField = '<label class="fld"><span>الوجهة (اختياري، وتقدر تكتب واحدة جديدة)</span>' +
-    '<input id="destInput" dir="auto" list="destList" oninput="onDraft(\'dest\', this.value)" value="' + esc(d.dest || '') + '" placeholder="' + (dests.length ? esc(dests[0]) : 'اسم القناة أو المجموعة') + '">' +
+    '<input id="destInput" dir="auto" list="destList" oninput="onDraft(\'dest\', this.value)" value="' + esc(d.dest || '') + '" placeholder="' + (dests.length ? esc(destName(dests[0])) : 'اسم القناة أو المجموعة') + '">' +
     '<datalist id="destList">' + destOpts + '</datalist></label>';
 
   var sourcesHtml = '';
@@ -1763,12 +1768,13 @@ function renderCompose() {
     '<div id="parseCard"></div>' +
     '<div class="card"><div class="card-h"><label>نوع الملفات</label><span class="hint">نوع واحد لكل لينك</span></div>' +
       '<div class="chips" id="chipsRow">' + chips + '</div></div>' +
-    '<div class="card"><div class="card-h"><label>المدى</label><span class="hint">ترتيب الأحدث: ١ = الأحدث</span></div>' +
+    // «المدى» مالهاش معنى في تبويب المواقع (مفيش ترتيب بوستات) — بتظهر في تليجرام بس
+    (isTg ? '<div class="card"><div class="card-h"><label>المدى</label><span class="hint">ترتيب الأحدث: ١ = الأحدث</span></div>' +
       '<div class="range-row">' +
         '<label class="fld"><span>من رقم</span><input id="rangeFrom" dir="ltr" inputmode="numeric" placeholder="١" value="' + esc(String(d.from || '')) + '" oninput="onRange(this)"></label>' +
         '<label class="fld"><span>لرقم</span><input id="rangeTo" dir="ltr" inputmode="numeric" placeholder="الآخر" value="' + esc(String(d.to || '')) + '" oninput="onRange(this)"></label>' +
       '</div>' +
-      '<p class="note" style="margin:6px 0 0">سيبتها فاضية = الكل. حطّيت رقم واحد بس = من الرقم ده لآخره.</p></div>' +
+      '<p class="note" style="margin:6px 0 0">سيبتها فاضية = الكل. حطّيت رقم واحد بس = من الرقم ده لآخره.</p></div>' : '') +
     '<div class="card"><div class="card-h"><label>الوجهة</label></div>' + destField + '</div>' +
     sourcesHtml;
 
@@ -2023,19 +2029,26 @@ function renderDetail() {
       '<span class="st ' + stateClass(it.state) + '">' + stateAr(it.state) + '</span></li>';
   }).join('') : '';
 
+  var isBad2 = stateAr(l.state) === 'فشل' || stateAr(l.state) === 'محجوب';
+  var errCard = l.error
+    ? '<div class="card"><div class="card-h"><label>السبب</label></div>' +
+      '<p class="note" style="margin:0;color:#8f2318;white-space:pre-wrap">' + esc(l.error) + (l.error_class ? ' (' + esc(l.error_class) + ')' : '') + '</p></div>'
+    : '';
   box.innerHTML =
     '<div class="card"><div class="job-top"><span class="tico">' + typeIcon(l.type) + '</span>' +
       '<div class="job-main"><b>' + esc(shortUrl(l.url)) + '</b><span class="url">' + esc(l.url) + '</span></div>' +
       '<span class="st ' + stateClass(l.state) + '">' + stateAr(l.state) + '</span></div>' +
-      '<div class="meta"><span>النوع: ' + typeLabel(l.type) + '</span><i>·</i><span>' + fmtSize(l.size_bytes) + '</span><i>·</i><span>الوجهة: ' + esc(destinationName(l) || UNKNOWN) + '</span><i>·</i><span>' + esc(l.executor || 'المنفّذ لسه') + '</span></div>' +
+      '<div class="meta"><span>النوع: ' + typeLabel(l.type) + '</span><i>·</i><span>' + fmtSize(l.size_bytes) + '</span><i>·</i><span>الوجهة: ' + esc(destText(l.destination)) + '</span><i>·</i><span>' + esc(l.executor || 'المنفّذ لسه') + '</span></div>' +
       '<div class="meta"><span>محاولات: ' + (num(l.attempts) == null ? '—' : num(l.attempts)) + '</span><i>·</i><span>اتضاف: ' + esc(fmtWhen(l.created_at)) + '</span>' +
       (l.run_url ? '<i>·</i><a class="run-link" href="' + esc(l.run_url) + '" target="_blank" rel="noopener">افتح التشغيل</a>' : '') + '</div>' +
     '</div>' +
+    (isBad2 ? errCard : '') +
+    (isBad2 ? '' :
     '<div class="stats3">' +
       '<div class="s3 d"><b>' + (c.done == null ? '—' : c.done) + '</b><span>خلص</span></div>' +
       '<div class="s3 s"><b>' + (c.skipped == null ? '—' : c.skipped) + '</b><span>اتخطى</span></div>' +
       '<div class="s3 f"><b>' + (c.remaining == null ? '—' : c.remaining) + '</b><span>فاضل</span></div>' +
-    '</div>' +
+    '</div>') +
     jobTimeline(l) +
     '<div class="card"><div class="resume-line" style="margin:0;font-size:12px">' +
       (num(l.resume_item) != null ? 'هيكمّل من عنصر <b>' + num(l.resume_item) + '</b>' : 'نقطة الاستئناف ' + UNKNOWN) +
@@ -2043,21 +2056,26 @@ function renderDetail() {
     '<div class="card"><div class="card-h"><label>العناصر</label><span class="hint">' + (items ? (items.length + ' متسجلين') : 'مش متسجلة') + '</span></div>' +
       (items ? '<ul class="items">' + itemRows + '</ul>' : '<p class="note" style="margin:0">المنفّذ مش بيسجّل عناصر لكل لينك لحد دلوقتي، فمفيش قايمة هنا.</p>') +
     '</div>' +
-    (l.error ? '<div class="card"><div class="card-h"><label>آخر خطأ</label></div><p class="note" style="margin:0;color:#8f2318">' + esc(l.error) + (l.error_class ? ' (' + esc(l.error_class) + ')' : '') + '</p></div>' : '');
+    (isBad2 ? '' : errCard);
 }
 
 /* سطر زمني للينك في الطابور — أوقات من ملف الطابور، والمش متسجل بيظهر «—» */
 function jobTimeline(l) {
-  var defs = [['dispatched_at', 'اتبعت'], ['started_at', 'بدأ'], ['fetch_finished_at', 'نزل'], ['finished_at', 'اترفع']];
+  // آخر خطوة: «اترفع» لما ينشر فعلًا، و«وقف» لما يفشل — قبل كده كانت بتقول اترفع على لينك فاشل
+  var bad = stateAr(l.state) === 'فشل' || stateAr(l.state) === 'محجوب';
+  var lastLbl = bad ? 'وقف' : 'اترفع';
+  var defs = [['dispatched_at', 'اتبعت'], ['started_at', 'بدأ'], ['fetch_finished_at', 'نزل'], ['finished_at', lastLbl]];
   var any = defs.some(function (x) { return l[x[0]]; });
   var rows = defs.map(function (x) {
     var at = l[x[0]];
-    return '<div class="step ' + (at ? 'done' : 'wait') + '"><span class="sdot"></span><b>' + x[1] + '</b>' +
+    var isLast = (x[0] === 'finished_at');
+    var cls = at ? (isLast && bad ? 'fail' : 'done') : 'wait';
+    return '<div class="step ' + cls + '"><span class="sdot"></span><b>' + x[1] + '</b>' +
       '<span class="stime">' + (at ? fmtWhen(at) : '—') + '</span></div>';
   }).join('');
   return '<div class="card"><div class="card-h"><label>سجل اللينك</label><span class="hint">من ملف الطابور</span></div>' +
     '<div class="steps">' + rows + '</div>' +
-    (l.step ? '<p class="srcline">الخطوة الحالية: ' + esc(l.step) + '</p>' : '') +
+    (l.step ? '<p class="srcline">الخطوة الحالية: ' + esc(['failed','done','queued','running','blocked'].indexOf(String(l.step).toLowerCase()) > -1 ? stateAr(l.step) : l.step) + '</p>' : '') +
     (any ? '' : '<p class="note" style="margin:8px 0 0">المنفّذ مش بيسجّل أوقات الخطوات للينك ده لحد دلوقتي، فكله «—». الصفحة مش بتخمّن.</p>') +
     '</div>';
 }
