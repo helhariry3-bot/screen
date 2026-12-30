@@ -345,10 +345,10 @@ body.busy{opacity:.75}
         <button class="icon-btn" onclick="closeSrc()" aria-label="قفل"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       </div>
       <label class="fld"><span>الوجهة (آيدي أو @اسم أو لينك دعوة)</span>
-        <input id="srcTarget" dir="ltr" list="destList2" placeholder="-100… أو @name أو t.me/+…">
+        <input id="srcTarget" dir="ltr" list="destList2" placeholder="-100… أو @name أو t.me/+…" oninput="loadCaptionFor(this.value)" onchange="loadCaptionFor(this.value)">
         <datalist id="destList2"></datalist>
       </label>
-      <div class="fld"><span>التعليق</span>
+      <div class="fld"><span id="srcCapDest">التعليق</span>
         <div class="chips" id="srcCapMode">
           <button class="chip" data-m="n" onclick="pickCapMode('n')">بدون نص</button>
           <button class="chip" data-m="o" onclick="pickCapMode('o')">نفس نص البوست</button>
@@ -372,7 +372,7 @@ body.busy{opacity:.75}
 
   <div class="toast" id="toast"></div>
 </div>
-<script src="app.js?v=20261230L"></script>
+<script src="app.js?v=20261230Q"></script>
 </body>
 </html>
 
