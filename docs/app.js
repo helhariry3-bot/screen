@@ -732,7 +732,7 @@ function render() {
   q('#hdrSub').textContent = sub;
 
   var isSub = (state.view === 'queue' || state.view === 'detail' || state.view === 'setup');
-  var hideFoot = (state.view === 'setup' || state.view === 'search' || state.view === 'preview' || state.view === 'filters' || state.view === 'ledger');
+  var hideFoot = (state.view === 'setup' || state.view === 'search' || state.view === 'preview' || state.view === 'filters' || state.view === 'ledger' || state.view === 'queue');
   if (q('#footBtn')) q('#footBtn').style.display = hideFoot ? 'none' : 'block';
   if (q('#footSub')) q('#footSub').style.display = hideFoot ? 'none' : 'block';
   q('#qbtn').style.display = (isSub || !configured()) ? 'none' : 'flex';
@@ -1739,7 +1739,7 @@ function renderQueue() {
         (failed
           ? '<button class="btn sm" onclick="act(\'' + esc(l.id) + '\',\'retry\')">جرّب تاني</button>'
           : '<button class="btn sm" onclick="act(\'' + esc(l.id) + '\',\'first\')">قدّم</button>') +
-        '<button class="btn sm ghost" onclick="act(\'' + esc(l.id) + '\',\'remove\')">شيل من الطابور</button>' +
+        '<button class="btn sm ghost" onclick="act(\'' + esc(l.id) + '\',\'remove\')">شيل</button>' +
         '<button class="btn sm ghost" onclick="previewUrl(\'' + esc(String(l.url || '').replace(/'/g, '')) + '\')">معاينة</button>' +
         '<button class="btn sm ghost" onclick="openDest(\'' + esc(l.id) + '\')">الوجهة' + (dname ? ' ▾' : ' ▾') + '</button>' +
       '</div>' +
@@ -1747,8 +1747,11 @@ function renderQueue() {
     '</article>';
   }).join('');
 
+  var doneN = allL.filter(function (l) { return stateAr(l.state) === 'اترفع'; }).length;
   box.innerHTML = bar + chain + rows +
     (pool.length > shown.length ? '<button class="mini" style="margin:10px auto;display:block" onclick="moreQ()">اعرض ' + (pool.length - shown.length) + ' كمان</button>' : '') +
+    (doneN ? '<button class="btn ghost" style="margin:14px 0 0" onclick="clearDone()">امسح اللي خلص (' + doneN + ')</button>' +
+             '<p class="note center" style="margin:6px 0 0">المسح بيشيل السطور من الطابور، مش بيمسح الملفات</p>' : '') +
     '<p class="note center">الأرقام دي متسجلة في ملف الطابور نفسه. اللي مش متسجل بيظهر «—» مش صفر.</p>';
   
 }
