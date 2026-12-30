@@ -87,6 +87,7 @@ textarea:focus{outline:2px solid #bcd8f8;background:#fff}
 .add-row{width:100%;height:54px;margin-top:13px;border-radius:13px;border:1.5px dashed #b9c6d6;background:#fafcff;color:#0b5aa8;font-family:inherit;font-size:16px;font-weight:700;cursor:pointer}
 
 /* footer */
+body.sheetOn .foot{display:none}
 .foot{position:absolute;inset:auto 0 0 0;padding:10px 14px 14px;background:linear-gradient(180deg,rgba(238,242,246,0),#eef2f6 22%,#eef2f6 100%);z-index:5}
 .foot-row{display:flex;flex-wrap:wrap;gap:8px}
 .foot .btn{flex:0 1 auto;width:auto;height:56px;padding:0 22px;min-width:130px}
@@ -198,7 +199,7 @@ textarea:focus{outline:2px solid #bcd8f8;background:#fff}
 /* sheet */
 .sheet-wrap{position:absolute;inset:0;background:rgba(15,23,42,.45);display:none;align-items:flex-end}
 .sheet-wrap.on{display:flex}
-.sheet{width:100%;background:#fff;border-radius:20px 20px 0 0;padding:10px 16px 22px}
+.sheet{width:100%;max-height:92vh;overflow-y:auto;-webkit-overflow-scrolling:touch;background:#fff;border-radius:20px 20px 0 0;padding:10px 16px calc(26px + env(safe-area-inset-bottom))}
 .grab{width:38px;height:4px;border-radius:99px;background:#d8dee7;margin:4px auto 10px}
 .sheet-h{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
 .sheet-h b{font-size:18px}
@@ -337,9 +338,38 @@ body.busy{opacity:.75}
     </div>
   </div>
 
+  <div class="sheet-wrap" id="srcWrap" onclick="if(event.target===this)closeSrc()">
+    <div class="sheet">
+      <div class="grab"></div>
+      <div class="sheet-h"><b id="srcTitle">إعداد المصدر</b>
+        <button class="icon-btn" onclick="closeSrc()" aria-label="قفل"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+      <label class="fld"><span>الوجهة (آيدي أو @اسم أو لينك دعوة)</span>
+        <input id="srcTarget" dir="ltr" list="destList2" placeholder="-100… أو @name أو t.me/+…">
+        <datalist id="destList2"></datalist>
+      </label>
+      <div class="fld"><span>التعليق</span>
+        <div class="chips" id="srcCapMode">
+          <button class="chip" data-m="n" onclick="pickCapMode('n')">بدون نص</button>
+          <button class="chip" data-m="o" onclick="pickCapMode('o')">نفس نص البوست</button>
+        </div>
+        <input id="srcCaption" dir="auto" placeholder="تعليق ثابت (اختياري)" style="margin-top:8px;width:100%;height:58px;border:1px solid #dbe2ea;border-radius:12px;padding:0 14px;font-family:inherit;font-size:17px;background:#f8fafc;color:#233040">
+      </div>
+      <div class="fld"><span>الرياكشن</span>
+        <input id="srcReaction" dir="ltr" placeholder="إيموجي (فاضي = بدون)">
+        <div class="prov" id="srcEmojis" style="margin-top:8px"></div>
+      </div>
+      <label class="fld"><span>عدد الملفات في الدورة</span><input id="srcPerRun" dir="ltr" inputmode="numeric"></label>
+      <div class="sheet-acts" style="margin-top:6px">
+        <button class="btn" onclick="saveSrc()">حفظ</button>
+        <button class="btn ghost" onclick="closeSrc()">إلغاء</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toast"></div>
 </div>
-<script src="app.js?v=20261229c"></script>
+<script src="app.js?v=20261230c"></script>
 </body>
 </html>
 
