@@ -11,8 +11,11 @@
 .cnt-line .cnt-lbl{font-size:11px;font-weight:700;color:#8b96a3;background:#f1f4f8;border-radius:6px;padding:2px 6px}
 .cnt-line .cnt-i b{font-size:14px;color:#0f172a;font-weight:800}
 .cnt-line .cnt-i.bad b{color:#c22a1e}
-.qbar{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0 0 10px}
-.qbar .chip{height:44px;font-size:14px}
+.acts.g2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.acts.g2 .btn{width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qbar{display:flex;gap:8px;margin:0 0 10px;width:100%;max-width:100%}
+.qbar .chip{flex:1 1 0;min-width:0;height:44px;font-size:13px;padding:0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+html,body{max-width:100%;overflow-x:hidden}
 :root{
   --bg:#eef2f6; --card:#fff; --ink:#0f172a; --muted:#6b7785; --line:#e3e8ef;
   --pri:#0b6bcb; --ok:#0e7d5a; --bad:#c22a1e; --wait:#5a6672;
@@ -163,9 +166,9 @@ body.sheetOn .foot{display:none}
 .meta i{color:#c3ccd6;font-style:normal}
 .bar{height:6px;border-radius:99px;background:#eaeef3;overflow:hidden;margin:8px 0 0}
 .bar i{display:block;height:100%;background:var(--pri);border-radius:99px}
-.err{display:flex;gap:8px;background:#fdf2f0;border:1px solid #f6d4cf;border-radius:11px;padding:10px 12px;margin:9px 0 0;font-size:14px;line-height:1.6;color:#8f2318}
+.err{display:flex;gap:8px;background:#fdf2f0;border:1px solid #f6d4cf;border-radius:11px;padding:10px 12px;margin:9px 0 0;font-size:14px;line-height:1.6;color:#8f2318;overflow-wrap:anywhere}
 .err svg{width:17px;height:17px;stroke:#c22a1e;fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;flex:0 0 auto;margin-top:2px}
-.acts{display:flex;align-items:center;gap:9px;margin-top:10px}
+.acts{display:flex;align-items:center;gap:9px;margin-top:10px;flex-wrap:wrap}
 .acts .dest{margin-inline-start:auto}
 
 
@@ -394,7 +397,7 @@ summary{cursor:pointer;min-height:48px;display:flex;align-items:center;font-weig
 
   <div class="toast" id="toast"></div>
 </div>
-<script src="app.js?v=20261230W"></script>
+<script src="app.js?v=20261230Z"></script>
 </body>
 </html>
 
