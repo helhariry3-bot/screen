@@ -477,7 +477,7 @@ function renderFilters() {
 
 /* ---------- السجل (ledger.json) ---------- */
 var LEDGER_PATH = 'ledger.json';
-var LEDGER = { loaded: false, busy: false, data: null, err: null, filter: 'all' };
+var LEDGER = { loaded: false, busy: false, data: null, err: null, filter: 'all', at: 0 };
 
 async function loadLedger(force) {
   if (!configured()) { LEDGER.loaded = true; LEDGER.data = null; return; }
@@ -497,7 +497,7 @@ async function loadLedger(force) {
   } catch (e) {
     LEDGER.err = (e && e.text) ? e.text : 'مش قادر أقرا السجل.';
   }
-  LEDGER.busy = false; LEDGER.loaded = true;
+  LEDGER.busy = false; LEDGER.loaded = true; LEDGER.at = Date.now();
   if (state.view === 'ledger') renderLedger();
   renderParseCard();          // التحذير في خانة اللزق محتاج السجل
 }
@@ -1454,6 +1454,10 @@ async function runSource(id, dry) {
       // «آخر الدورات» ما يفضلش قديم بعد ما تدوس الزرار.
       setTimeout(function () { loadRuns(true); }, 2500);
       setTimeout(function () { loadRuns(true); }, 9000);
+      // العدّاد وكارت المصدر بيقروا من queue.json — من غير السحب ده الصفحة كانت بتفضل
+      // تقول «اتنشر 0» بعد ما الدورة تشتغل، وده بيوهم إن التشغيل فشل
+      setTimeout(refreshQueueSoon, 4500);
+      setTimeout(refreshQueueSoon, 14000);
       return;
     }
     var b = await r.json().catch(function () { return null; });
@@ -1463,6 +1467,12 @@ async function runSource(id, dry) {
   } catch (e) {
     toast((e && e.text) || 'التشغيل مشتغلش');
   } finally { busy(false); }
+}
+
+function refreshQueueSoon() {
+  if (!configured()) return;
+  if (document.body.classList.contains('sheetOn')) return;   // المستخدم بيكتب — منقاطعوش
+  load(false);
 }
 
 /* اختيار أنواع الملفات في شيت المصدر */
@@ -1591,10 +1601,13 @@ function loadCaptionFor(target) {
   }
 }
 
-function openSrc(id) {
+async function openSrc(id) {
   var x = srcList().filter(function (s) { return s.id === id; })[0];
   if (!x) return;
   srcEdit = id;
+  // أسماء الوجهات بتيجي من destinations.json — من غير التحميل ده القايمة فاضية
+  // والاسم اللي بيكتبه كان بيتحفظ كنص بدل الآيدي
+  try { await loadRepoDests(); } catch (e) { }
   q('#srcTitle').textContent = x.handle || x.chat || x.url || 'إعداد المصدر';
   q('#srcTitle').setAttribute('dir', 'auto');
   q('#srcTarget').value = x.target ? (DEST_NAMES[String(x.target)] || x.target) : '';
@@ -1623,7 +1636,12 @@ function closeSrc() { q('#srcWrap').classList.remove('on'); document.body.classL
 async function saveSrc() {
   var id = srcEdit;
   if (!id) return;
-  var target = resolveDestName(q('#srcTarget').value.trim());
+  var rawTarget = q('#srcTarget').value.trim();
+  var target = resolveDestName(rawTarget);
+  if (rawTarget && target === rawTarget && !/^-?\d+$/.test(target) && !/^@/.test(target)) {
+    toast('الوجهة «' + rawTarget + '» مش معروفة للصفحة. اختارها من القايمة اللي بتظهر وانت بتكتب، أو الصق الآيدي (-100…)');
+    return;
+  }
   if (target) rememberDest(target);   // وجهة المصدر تتحفظ في قايمة الوجهات زي وجهات الطابور
   var caption = q('#srcCaption').value.trim();
   var reaction = q('#srcReaction').value.trim();
@@ -1736,7 +1754,7 @@ async function addSourcesFrom(parsed, type, dest) {
   return { added: added.length, dup: dup };
 }
 
-var PAGE_VER = 'v4u';
+var PAGE_VER = 'v4w';
 /* v3m: تنزيل كل ملفات الريبو — بيتبني في المتصفح من شجرة الريبو
    (الطريقة القديمة كانت بتحوّل لسيرفر تاني مش بيسمح للمتصفح، فكانت بتفشل دايمًا) */
 var CRC_TBL = (function () {
@@ -2464,6 +2482,8 @@ function setTab(t) {
   state.tab = t;
   state.view = t;
   state.error = null;
+  // السجل من غير تحديث كان بيعرض قراءة قديمة — يعني اللي اتنشر بعد آخر قراءة مش موجود
+  if (t === 'ledger' && (!LEDGER.at || Date.now() - LEDGER.at > 20000)) loadLedger(true);
   render();
 }
 function openQueue(f) { pushNav(); state.qFilter = f || 'all'; state.qLimit = 40; state.view = 'queue'; render(); }
