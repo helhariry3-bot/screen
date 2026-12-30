@@ -403,11 +403,13 @@ summary{cursor:pointer;min-height:48px;display:flex;align-items:center;font-weig
         <datalist id="destList2"></datalist>
       </label>
       <div class="fld"><span id="srcCapDest">التعليق</span>
+        <p class="note" id="srcCapHint" style="margin:0 0 6px"></p>
         <div class="chips" id="srcCapMode">
-          <button class="chip" data-m="n" onclick="pickCapMode('n')">بدون نص</button>
+          <button class="chip" data-m="c" onclick="pickCapMode('c')">تعليقي اللي تحت</button>
           <button class="chip" data-m="o" onclick="pickCapMode('o')">نفس نص البوست</button>
+          <button class="chip" data-m="n" onclick="pickCapMode('n')">بدون نص</button>
         </div>
-        <input id="srcCaption" dir="auto" placeholder="تعليق ثابت (اختياري)" style="margin-top:8px;width:100%;height:58px;border:1px solid #dbe2ea;border-radius:12px;padding:0 14px;font-family:inherit;font-size:17px;background:#f8fafc;color:#233040">
+        <textarea id="srcCaption" dir="auto" rows="4" placeholder="تعليق ثابت (اختياري)" style="margin-top:8px;width:100%;min-height:96px;border:1px solid #dbe2ea;border-radius:12px;padding:10px 14px;font-family:inherit;font-size:17px;line-height:1.5;background:#f8fafc;color:#233040;resize:vertical;white-space:pre-wrap;word-break:break-word"></textarea>
       </div>
       <div class="fld"><span>الرياكشن</span>
         <input id="srcReaction" dir="ltr" placeholder="إيموجي (فاضي = بدون)">
@@ -425,7 +427,7 @@ summary{cursor:pointer;min-height:48px;display:flex;align-items:center;font-weig
 
   <div class="toast" id="toast"></div>
 </div>
-<script src="app.js?v=20261231J"></script>
+<script src="app.js?v=20261231O"></script>
 </body>
 </html>
 
