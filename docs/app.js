@@ -717,7 +717,7 @@ function render() {
   if (state.view === 'preview') sub = 'شوف اللي هينزل قبل ما تدخّله';
   if (state.view === 'filters') sub = 'شرط ← وجهة';
   if (state.view === 'ledger') sub = 'إيه اللي اتنشر فعلًا';
-  if (state.view === 'telegram' || state.view === 'sites') sub = state.view === 'telegram' ? 'الصق اللينك، اختار النوع، دخّل الطابور' : 'أي لينك من بره';
+  if (state.view === 'telegram' || state.view === 'sites') sub = state.view === 'telegram' ? 'الصق اللينكات، اختار النوع، دخّل الطابور' : 'أي لينك من بره';
   q('#hdrSub').textContent = sub;
 
   var isSub = (state.view === 'queue' || state.view === 'detail' || state.view === 'setup');
@@ -1182,6 +1182,37 @@ function toggleSrcType(t) {
 
 /* ---------- شيت إعداد المصدر ---------- */
 var srcEdit = null;
+/* ---------- التعليق مربوط بالوجهة زي البوت ----------
+   في البوت التعليق المثبت بيتحفظ لكل وجهة على حدة. الشاشة كانت بتحفظه على
+   المصدر، فلو نفس الوجهة ليها كذا مصدر تتكتب كذا مرة. دلوقتي بيتحفظ في
+   doc.captions مفتاحه الوجهة، وبيتكتب على المصدر كمان عشان جوب المصادر
+   يفضل شغال زي ما هو. */
+function destCaptions() {
+  var d = srcDoc().captions;
+  return (d && typeof d === 'object') ? d : {};
+}
+function captionFor(target, x) {
+  var c = destCaptions()[String(target || '')];
+  if (c && typeof c === 'object') {
+    return { mode: c.mode === 'o' ? 'o' : 'n', text: c.text || '' };
+  }
+  return { mode: (x && x.caption_mode === 'o') ? 'o' : 'n', text: (x && x.caption) || '' };
+}
+function loadCaptionFor(target) {
+  var x = srcList().filter(function (s) { return s.id === srcEdit; })[0] || {};
+  var c = captionFor(target, x);
+  var fld = q('#srcCaption');
+  if (fld) fld.value = c.text;
+  pickCapMode(c.mode);
+  var lbl = q('#srcCapDest');
+  if (lbl) {
+    // الآيدي بيتعرض في bdi عشان علامة السالب ما تقفزش في وسط الكلام العربي
+    lbl.textContent = target
+      ? 'تعليق الوجهة المختارة فوق'
+      : 'التعليق — اختار الوجهة الأول';
+  }
+}
+
 function openSrc(id) {
   var x = srcList().filter(function (s) { return s.id === id; })[0];
   if (!x) return;
@@ -1189,7 +1220,7 @@ function openSrc(id) {
   q('#srcTitle').textContent = x.handle || x.chat || x.url || 'إعداد المصدر';
   q('#srcTitle').setAttribute('dir', 'auto');
   q('#srcTarget').value = x.target || '';
-  q('#srcCaption').value = x.caption || '';
+
   q('#srcReaction').value = x.reaction || '';
   q('#srcPerRun').value = String(num(x.per_run) || perRun());
   srcTypesSel = ((x.types && x.types.length) ? x.types : ['video']).map(normSrcType);
@@ -1198,7 +1229,7 @@ function openSrc(id) {
   q('#srcEmojis').innerHTML = ['🔥', '❤️', '👍', '😍', '🎉', '👌'].map(function (e) {
     return '<button class="mini" style="height:34px;padding:0 10px" onclick="setReaction(\'' + e + '\')">' + e + '</button>';
   }).join('');
-  pickCapMode(x.caption_mode === 'o' ? 'o' : 'n');
+  loadCaptionFor(x.target || '');
   q('#srcWrap').classList.add('on');
   document.body.classList.add('sheetOn');
 }
@@ -1227,6 +1258,10 @@ async function saveSrc() {
         x.target = target || null;
         x.caption_mode = mode;
         x.caption = caption || null;
+        if (target) {
+          doc.captions = (doc.captions && typeof doc.captions === 'object') ? doc.captions : {};
+          doc.captions[String(target)] = { mode: mode, text: caption || '' };
+        }
         x.reaction = reaction || null;
         x.types = srcTypesSel.slice();
         if (per > 0) x.per_run = Math.min(per, 200);
@@ -1406,7 +1441,7 @@ function renderTypeHint() {
   if (!el) return;
   var t = state.types[state.view === 'telegram' ? 'telegram' : 'web'][0];
   var n = draftLines().length;
-  el.textContent = n ? ('اللينك ده هيتنزل كـ: ' + typeLabel(t)) : 'اختار النوع، واللينك بيفضل زي ما هو';
+  el.textContent = n ? ('اللينكات دي هتتنزل كـ: ' + typeLabel(t)) : 'اختار النوع، واللينكات بتفضل زي ما هي';
 }
 function chipHtml(types) {
   return [['video', 'فيديو'], ['images', 'صور'], ['doc', 'PDF'], ['audio', 'صوت']].map(function (t) {
