@@ -35,6 +35,13 @@ var state = {
   pvKey: null,        // الشاشة اللي المعاينة جت منها (telegram/web) — عشان النوع والوجهة ما يضيعوش
   pvDetail: null      // فهرس لينك في شاشة «تفاصيل» جوه المعاينة (null = قايمة المعاينة)
 };
+// آخر تاب كان فيه — لازم بعد تعريف state
+try {
+  var _lastTab = localStorage.getItem('tgcopy.tab');
+  if (_lastTab && ['telegram', 'sites', 'queue', 'search', 'filters', 'ledger'].indexOf(_lastTab) > -1) {
+    state.view = _lastTab; state.tab = _lastTab;
+  }
+} catch (e) { }
 
 function loadCfg() {
   try {
@@ -532,6 +539,12 @@ function ledgerFilter(e) {
 }
 function openLedgerFailed() { pushNav(); state.view = 'ledger'; state.tab = 'ledger'; LEDGER.filter = 'failed'; render(); }
 
+function setLSearch(v) {
+  LEDGER.search = v;
+  renderLedger();
+  var el = q('#lSearch');
+  if (el) { el.focus(); try { el.setSelectionRange(v.length, v.length); } catch (e) { } }
+}
 function setLedgerFilter(f) { LEDGER.filter = f; renderLedger(); }
 
 function renderLedger() {
@@ -561,7 +574,12 @@ function renderLedger() {
   var failed = all.filter(function (e) { return e.state === 'failed' && !ledgerNoMedia(e); }).length;
   var emptyL = all.filter(function (e) { return e.state === 'failed' && ledgerNoMedia(e); }).length;
   var removed = all.filter(function (e) { return e.state === 'done' && e.removed_at; }).length;
-  var rows = all.filter(ledgerFilter);
+  var ls = String(LEDGER.search || '').trim().toLowerCase();
+  var rows = all.filter(ledgerFilter).filter(function (e) {
+    if (!ls) return true;
+    var hay = (String(e.url || '') + ' ' + destName(e.target) + ' ' + String(e.target_title || '') + ' ' + String(e.detail || '')).toLowerCase();
+    return hay.indexOf(ls) > -1;
+  });
 
   var chips = [['all', 'الكل', all.length], ['done', 'اتنفذ', done],
                ['failed', 'فشل', failed], ['empty', 'مفيهوش حاجة', emptyL], ['removed', 'اتنفذ واتشال', removed]]
@@ -590,7 +608,8 @@ function renderLedger() {
 
   box.innerHTML = '<div class="card"><div class="card-h"><label>السجل</label>' +
     '<button class="mini" onclick="loadLedger(true)">حدّث</button></div>' +
-    '<div style="margin-top:6px">' + chips + '</div></div>' +
+    '<div style="margin-top:6px">' + chips + '</div>' +
+    '<input id="lSearch" class="srchin" dir="auto" placeholder="دوّر برقم البوست أو اللينك أو الوجهة" value="' + esc(LEDGER.search || '') + '" oninput="setLSearch(this.value)" style="margin-top:8px"></div>' +
     (rows.length ? '<div class="card"><div class="card-h"><label>اللي اتنشر</label><span class="hint">' + rows.length + '</span></div>' +
       '<div class="steps">' + list + '</div></div>'
       : '<div class="card"><p class="note" style="margin:0">مفيش عناصر في الفلتر ده.</p></div>');
@@ -823,6 +842,9 @@ function render() {
   if (qf) { qf.textContent = 'فشل ' + badN; qf.hidden = badN === 0; }
   q('#qbtn').style.display = (isSub || !configured()) ? 'none' : 'flex';
 
+  try {
+    if (['telegram', 'sites', 'queue', 'search', 'filters', 'ledger'].indexOf(state.view) > -1) localStorage.setItem('tgcopy.tab', state.view);
+  } catch (e) { }
   qa('.tab').forEach(function (b) { b.classList.toggle('active', b.dataset.tab === state.tab && state.view === state.tab); });
   qa('.view').forEach(function (v) { v.classList.remove('on'); });
   var v = q('#view-' + state.view);
@@ -1080,6 +1102,15 @@ function liveCounts(x) {
   return { done: done, failed: failed, queued: queued, last: last, other: other, otherN: otherN };
 }
 
+function nextRunLine(x, rt, doneAll) {
+  var per = num(x.per_run) || perRun();
+  var rem = rt ? rt.remaining : null;
+  if (doneAll) return '<p class="srcline" style="margin:6px 0 0">المصدر معلّم «خلص» — مش هينزل حاجة لحد ما ترجّعه شغال.</p>';
+  if (rem === 0) return '<p class="srcline" style="margin:6px 0 0">مفيش باقي في القناة — الدورة الجاية مش هتلاقي حاجة.</p>';
+  var n = (rem == null) ? per : Math.min(per, rem);
+  return '<p class="srcline" style="margin:6px 0 0">الدورة الجاية: <b>' + n + '</b> ملف → ' + esc(destText(x.target)) +
+    (rem != null && n < per ? ' (ده اللي فاضل)' : '') + '</p>';
+}
 function srcRuntime(x) {
   var live = liveCounts(x);
   var matched = num(x.matched);
@@ -1359,6 +1390,7 @@ function renderFixedSources() {
           '<span class="url" style="white-space:normal;word-break:break-all">' + esc((idLine ? idLine + ' · ' : '') + typeTxt + ' · ' + destText(x.target)) + '</span></div>' +
         '<span class="st ' + stCls + '">' + stTxt + '</span></div>' +
       counters +
+      nextRunLine(x, rt, doneAll) +
       (x.last_error ? '<p class="srcline" style="color:#8f2318;margin:6px 0 0">⚠️ آخر خطأ: ' + esc(x.last_error) +
         (x.last_error_at ? ' (' + esc(fmtWhenShort(x.last_error_at)) + ')' : '') + '</p>' : '') +
       '<div class="acts">' +
@@ -1449,7 +1481,8 @@ async function runSource(id, dry) {
       body: JSON.stringify({ ref: cfg.branch, inputs: { only: id, dry_run: dry ? 'true' : 'false' } })
     });
     if (r.status === 204 || r.ok) {
-      toast(dry ? 'اتشغلت معاينة للمصدر — مفيش نسخ ولا كتابة' : 'اتشغلت دورة للمصدر — النتيجة هتظهر في العدّاد');
+      toast(dry ? 'اتشغلت معاينة — مفيش نسخ ولا كتابة. النتيجة في تاب «معاينة»' : 'اتشغلت دورة للمصدر — النتيجة هتظهر في العدّاد');
+      if (dry) setTimeout(function () { if (state.view !== 'detail') setTab('preview'); }, 1800);
       // الدورة بتظهر في جيت هاب بعد ثانية أو اتنين — بنسأل مرتين عشان كارت
       // «آخر الدورات» ما يفضلش قديم بعد ما تدوس الزرار.
       setTimeout(function () { loadRuns(true); }, 2500);
@@ -1754,7 +1787,7 @@ async function addSourcesFrom(parsed, type, dest) {
   return { added: added.length, dup: dup };
 }
 
-var PAGE_VER = 'v4w';
+var PAGE_VER = 'v5a';
 /* v3m: تنزيل كل ملفات الريبو — بيتبني في المتصفح من شجرة الريبو
    (الطريقة القديمة كانت بتحوّل لسيرفر تاني مش بيسمح للمتصفح، فكانت بتفشل دايمًا) */
 var CRC_TBL = (function () {
@@ -2146,6 +2179,38 @@ function renderCompose() {
   });
 }
 
+function issuesBlock(failed, ledgerBad) {
+  var noLed = doneNoLedger().length;
+  var items = [];
+  if (failed) items.push('<button class="mini" style="color:var(--bad)" onclick="openQueue(&#39;bad&#39;)">' + failed + ' فشل أو محجوب في الطابور</button>');
+  if (ledgerBad) items.push('<button class="mini" style="color:var(--bad)" onclick="openLedgerFailed()">' + ledgerBad + ' فشل في السجل</button>');
+  if (noLed) items.push('<button class="mini" style="color:var(--bad)" onclick="openNoLedger()">' + noLed + ' اترفعوا من غير ما يتسجلوا</button>');
+  if (!items.length) return '';
+  var total = (failed || 0) + (ledgerBad || 0) + noLed;
+  return '<details class="iss" style="margin-top:8px"><summary style="color:var(--bad);cursor:pointer">' +
+    items.length + ' حاجات محتاجة مراجعة (' + total + ')</summary>' +
+    '<div class="acts" style="flex-wrap:wrap;margin-top:6px">' + items.join('') + '</div></details>';
+}
+function openNoLedger() { pushNav(); state.view = 'queue'; state.tab = 'queue'; state.qFilter = 'noledger'; state.qLimit = 40; render(); }
+
+function todayLine() {
+  var now = new Date(), y = now.getFullYear(), mo = now.getMonth(), d = now.getDate();
+  var isToday = function (v) { var t = toDate(v); return !!t && t.getFullYear() === y && t.getMonth() === mo && t.getDate() === d; };
+  var bad = 0;
+  links().forEach(function (l) {
+    if (!isToday(l.updated_at || l.finished_at)) return;
+    var a = stateAr(l.state);
+    if ((a === 'فشل' || a === 'محجوب') && !noMedia(l)) bad++;
+  });
+  var ledDone = ((LEDGER.data && LEDGER.data.entries) || []).filter(function (e) {
+    return isToday(e.at) && e.state === 'done' && !e.removed_at;
+  }).length;
+  var last = ((RUNS.items || [])[0] || {}).created_at || null;
+  var parts = ['اتنشر <b>' + ledDone + '</b>', 'فشل <b' + (bad ? ' class="bad"' : '') + '>' + bad + '</b>'];
+  if (last) parts.push('آخر دورة ' + esc(fmtWhenShort(last)));
+  return 'النهاردة: ' + parts.join(' · ');
+}
+
 function renderRun(isTg) {
   var el = q('#runCard');
   if (!el) return;
@@ -2174,14 +2239,12 @@ function renderRun(isTg) {
     : !RUNS.loaded ? 'بقرا دورات المصادر…'
     : 'مفيش حاجة شغالة';
   var n = queuedCount();
-  el.innerHTML = '<div class="card"><div class="run-top"><b>' + title + '</b>' +
+  el.innerHTML = '<div class="card"><p class="qsum" style="margin:0 0 6px">' + todayLine() + '</p><div class="run-top"><b>' + title + '</b>' +
     '<button class="stop' + (paused() ? ' on' : '') + '" onclick="toggleRun()">' + (paused() ? 'تشغيل الطابور' : 'إيقاف الطابور') + '</button></div>' +
     items +
     (state.error ? '<p class="note" style="color:#8f2318">' + esc(state.error.text || 'خطأ') + '</p><button class="mini" onclick="load(false)">جرّب تاني</button> <button class="mini" onclick="openSetup()">الإعدادات</button>' : '') +
     (n ? '<p class="note">' + n + ' مستني' + (paused() ? ' (الإرسال موقوف)' : '') + '</p>' : '') +
-    (failed ? '<button class="mini" style="margin-top:8px;color:var(--bad)" onclick="openQueue(&#39;bad&#39;)">' + failed + ' فشل أو محجوب في الطابور: راجعهم</button>' : '') +
-    (ledgerBad ? '<button class="mini" style="margin-top:8px;color:var(--bad)" onclick="openLedgerFailed()">' + ledgerBad + ' فشل في السجل: راجعهم</button>' : '') +
-    (function () { var n = doneNoLedger().length; return n ? '<button class="mini" style="margin-top:8px;color:var(--bad)" onclick="pushNav();state.view=&#39;queue&#39;;state.tab=&#39;queue&#39;;state.qFilter=&#39;noledger&#39;;state.qLimit=40;render()">' + n + ' اترفعوا من غير ما يتسجلوا: راجعهم</button>' : ''; })() +
+    issuesBlock(failed, ledgerBad) +
     '</div>';
 }
 
@@ -2319,10 +2382,15 @@ function renderQueue() {
   var noLed = doneNoLedger();
   var noLedKeys = {};
   noLed.forEach(function (l) { noLedKeys[urlKeyOf(l.url)] = 1; });
-  var pool = (state.qFilter === 'bad') ? allL.filter(isBad)
+  var pool0 = (state.qFilter === 'bad') ? allL.filter(isBad)
     : (state.qFilter === 'noledger') ? noLed
     : (state.qFilter === 'empty') ? allL.filter(function (l) { var a = stateAr(l.state); return noMedia(l) && (a === 'فشل' || a === 'محجوب'); })
     : allL.slice();
+  var qq = String(state.qSearch || '').trim().toLowerCase();
+  var pool = qq ? pool0.filter(function (l) {
+    var hay = (String(l.url || '') + ' ' + destinationName(l) + ' ' + String(l.target || '') + ' ' + String(l.error || '')).toLowerCase();
+    return hay.indexOf(qq) > -1;
+  }) : pool0;
   pool.sort(function (x, y) {
     var rx = isBad(x) ? 0 : 1, ry = isBad(y) ? 0 : 1;
     if (rx !== ry) return rx - ry;
@@ -2343,6 +2411,7 @@ function renderQueue() {
       ' <span class="qsum-t">(المجموع ' + allL.length + ' بوست من أول ما اشتغل — ده مش كله مستني)</span></p>' +
     (ledgerFailCount() ? '<p class="qsum-t" style="margin:-2px 0 8px">وفي <b>' + ledgerFailCount() + '</b> فشل مسجّل في السجل من محاولات قديمة — <a href="#" onclick="openLedgerFailed();return false" style="color:var(--bad)">افتحهم</a></p>' : '') +
     (destLine ? '<p class="qsum-t" style="margin:-2px 0 8px">خلصوا على فين: ' + esc(destLine) + ' — اللي في وجهة تانية مش في قناتك.</p>' : '') +
+    '<input id="qSearch" class="srchin" dir="auto" placeholder="دوّر برقم البوست أو اللينك أو الوجهة" value="' + esc(state.qSearch || '') + '" oninput="setQSearch(this.value)">' +
     '<div class="qbar">' +
     '<button class="chip' + (state.qFilter === 'bad' ? ' on' : '') + '" onclick="setQFilter(&#39;bad&#39;)">فشل أو محجوب (' + badN + ')</button>' +
     (noLed.length ? '<button class="chip' + (state.qFilter === 'noledger' ? ' on' : '') + '" style="color:var(--bad)" onclick="setQFilter(&#39;noledger&#39;)">اترفعوا من غير سجل (' + noLed.length + ')</button>' : '') +
@@ -2487,6 +2556,12 @@ function setTab(t) {
   render();
 }
 function openQueue(f) { pushNav(); state.qFilter = f || 'all'; state.qLimit = 40; state.view = 'queue'; render(); }
+function setQSearch(v) {
+  state.qSearch = v;
+  renderQueue();
+  var el = q('#qSearch');
+  if (el) { el.focus(); try { el.setSelectionRange(v.length, v.length); } catch (e) { } }
+}
 function setQFilter(f) { state.qFilter = f; state.qLimit = 40; render(); }
 function moreQ() { state.qLimit = (num(state.qLimit) || 40) + 40; renderQueue(); }
 function openSetup() { pushNav(); state.view = 'setup'; render(); }
@@ -2744,6 +2819,8 @@ async function retryAllFailed() {
 
 async function clearDone() {
   if (!configured()) { openSetup(); return; }
+  var doneN = jobs().filter(function (j) { return String(j.state) === 'done'; }).length;
+  if (!window.confirm('هتشيل ' + doneN + ' سطر خلصوا من الطابور. الملفات اللي نزلت مش هتتأثر، وكل واحد فيهم ليه سطر في السجل. تكمل؟')) return;
   busy(true);
   try {
     var n = 0;
