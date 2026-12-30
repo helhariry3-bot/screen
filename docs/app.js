@@ -29,6 +29,7 @@ var state = {
   loading: false,
   error: null,     // {kind, text}
   detailId: null,
+  qFilter: 'all', qLimit: 40,   // فلتر الطابور: كله ولا الفاشل/المحجوب بس
   types: { telegram: ['video'], web: [] },
   repoDests: [],   // وجهات البوت زي ما هي في الريبو (destinations.json)
   pvKey: null,        // الشاشة اللي المعاينة جت منها (telegram/web) — عشان النوع والوجهة ما يضيعوش
@@ -1615,7 +1616,7 @@ function renderRun(isTg) {
     items +
     (state.error ? '<p class="note" style="color:#8f2318">' + esc(state.error.text || 'خطأ') + '</p><button class="mini" onclick="load(false)">جرّب تاني</button> <button class="mini" onclick="openSetup()">الإعدادات</button>' : '') +
     (n ? '<p class="note">' + n + ' مستني' + (paused() ? ' (الإرسال موقوف)' : '') + '</p>' : '') +
-    (failed ? '<button class="mini" style="margin-top:8px;color:var(--bad)" onclick="openQueue()">' + failed + ' فشل أو محجوب: راجعهم</button>' : '') +
+    (failed ? '<button class="mini" style="margin-top:8px;color:var(--bad)" onclick="openQueue(&#39;bad&#39;)">' + failed + ' فشل أو محجوب: راجعهم</button>' : '') +
     '</div>';
 }
 
@@ -1695,7 +1696,23 @@ function renderQueue() {
     '<span class="chain-i">جيت هاب</span><span class="chain-ar">←</span>' +
     '<span class="chain-i off">البديل (لسه)</span></div>';
 
-  var rows = links().map(function (l) {
+  var allL = links();
+  var isBad = function (l) { var s = stateAr(l.state); return s === 'فشل' || s === 'محجوب'; };
+  var badN = allL.filter(isBad).length;
+  var pool = (state.qFilter === 'bad') ? allL.filter(isBad) : allL.slice();
+  pool.sort(function (x, y) {
+    var rx = isBad(x) ? 0 : 1, ry = isBad(y) ? 0 : 1;
+    if (rx !== ry) return rx - ry;
+    return (num(y.seq) || 0) - (num(x.seq) || 0);
+  });
+  var lim = num(state.qLimit) || 40;
+  var shown = pool.slice(0, lim);
+  var bar = '<div class="qbar">' +
+    '<button class="chip' + (state.qFilter === 'bad' ? ' on' : '') + '" onclick="setQFilter(&#39;bad&#39;)">فشل أو محجوب (' + badN + ')</button>' +
+    '<button class="chip' + (state.qFilter === 'all' ? ' on' : '') + '" onclick="setQFilter(&#39;all&#39;)">كل الطابور (' + allL.length + ')</button>' +
+    '</div>' +
+    (state.qFilter === 'bad' && !badN ? '<p class="note center" style="margin:0 0 10px">مفيش حاجة فاشلة أو محجوبة دلوقتي.</p>' : '');
+  var rows = shown.map(function (l) {
     var c = counters(l);
     var dname = destinationName(l);
     var failed = stateAr(l.state) === 'فشل';
@@ -1707,12 +1724,15 @@ function renderQueue() {
       '<div class="meta"><span class="u">' + esc(l.url || '') + '</span><i>·</i><span>' + fmtSize(l.size_bytes) + '</span><i>·</i><span>' + esc(l.executor || 'المنفّذ لسه') + '</span>' +
         (l.run_url ? '<i>·</i><a class="run-link" href="' + esc(l.run_url) + '" target="_blank" rel="noopener">التشغيل</a>' : '') + '</div>' +
       '<div class="mid">' +
-        '<div class="cnts">' +
-          '<span class="ct d">خلص ' + (c.done == null ? '—' : c.done) + '</span>' +
-          '<span class="ct s">اتخطى ' + (c.skipped == null ? '—' : c.skipped) + '</span>' +
-          '<span class="ct' + (failed ? ' z' : '') + '">فاضل ' + (c.remaining == null ? '—' : c.remaining) + '</span>' +
+        '<div class="cnt-line"><span class="cnt-lbl">العدّاد</span>' +
+          '<span class="cnt-i">اتنشر <b>' + (c.done == null ? '—' : c.done) + '</b></span>' +
+          '<span class="cnt-i">اتخطى <b>' + (c.skipped == null ? '—' : c.skipped) + '</b></span>' +
+          '<span class="cnt-i' + (failed ? ' bad' : '') + '">فاضل <b>' + (c.remaining == null ? '—' : c.remaining) + '</b></span>' +
         '</div>' +
-        '<span class="resume-t">' + (num(l.resume_item) != null ? 'هيكمّل من <b>' + num(l.resume_item) + '</b>' : 'نقطة الاستئناف ' + UNKNOWN) + '</span>' +
+        ((c.done == null && c.skipped == null && c.remaining == null)
+          ? '<span class="resume-t">الأرقام دي بيتكتبها المنفّذ في ملف الطابور بعد ما يشتغل على اللينك — مش الصفحة.</span>'
+          : '') +
+        '<span class="resume-t">' + (num(l.resume_item) != null ? 'هيكمّل من عنصر <b>' + num(l.resume_item) + '</b>' : 'مش متسجل هيكمّل منين') + '</span>' +
       '</div>' +
       (failed ? '<p class="err"><svg viewBox="0 0 24 24"><path d="M12 8v5M12 17h.01"/><circle cx="12" cy="12" r="9"/></svg>السبب: ' + esc(reason || 'مش متسجل') + '</p>' : '') +
       '<div class="acts">' +
@@ -1726,7 +1746,8 @@ function renderQueue() {
     '</article>';
   }).join('');
 
-  box.innerHTML = chain + rows +
+  box.innerHTML = bar + chain + rows +
+    (pool.length > shown.length ? '<button class="mini" style="margin:10px auto;display:block" onclick="moreQ()">اعرض ' + (pool.length - shown.length) + ' كمان</button>' : '') +
     '<p class="note center">الأرقام دي متسجلة في ملف الطابور نفسه. اللي مش متسجل بيظهر «—» مش صفر.</p>';
   
 }
@@ -1791,7 +1812,9 @@ function setTab(t) {
   state.error = null;
   render();
 }
-function openQueue() { pushNav(); state.view = 'queue'; render(); }
+function openQueue(f) { pushNav(); state.qFilter = f || 'all'; state.qLimit = 40; state.view = 'queue'; render(); }
+function setQFilter(f) { state.qFilter = f; state.qLimit = 40; render(); }
+function moreQ() { state.qLimit = (num(state.qLimit) || 40) + 40; renderQueue(); }
 function openSetup() { pushNav(); state.view = 'setup'; render(); }
 function openDetail(id) { pushNav(); state.detailId = id; state.view = 'detail'; render(); }
 /* ---------- سجل التنقّل: الرجوع بيرجّع للشاشة اللي قبلها بالظبط ---------- */
