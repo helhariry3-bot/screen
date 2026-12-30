@@ -402,7 +402,7 @@ function renderFilters() {
   }).join('');
   var srcSection = '<div class="card"><div class="card-h"><label>المصادر ونوعياتها</label><span class="hint">' + srcNames.length + '</span></div>' +
     (srcNames.length ? '<div class="steps">' + srcRows + '</div>'
-      : '<p class="note" style="margin:0">مفيش مصادر متسجلة. أي مصدر جديد بيروح الوجهة الأساسية.</p>') + '</div>';
+      : '<p class="note" style="margin:0">مفيش مصادر لها قاعدة توجيه في الفلاتر — كلها بتروح الوجهة الأساسية. (ده مالوش علاقة بقايمة المصادر اللي فوق.)</p>') + '</div>';
 
   // قسم ٢ — النوعيات ووجهاتها
   var catRows = catNames.map(function (k) {
@@ -823,10 +823,22 @@ function sourceKeyFromUrl(u) {
   } catch (e) { return null; }
 }
 
+function toDate(v) {
+  if (v == null || v === '') return null;
+  var str = String(v).trim();
+  if (/^\d+(\.\d+)?$/.test(str)) {
+    var n = Number(str);
+    if (n < 1e11) n = n * 1000;            // ثواني (10 خانات) → مللي
+    var dn = new Date(n);
+    return isNaN(dn.getTime()) ? null : dn;
+  }
+  var d = new Date(v);
+  return isNaN(d.getTime()) ? null : d;
+}
 function fmtWhenShort(iso) {
   if (!iso) return null;
-  var d = new Date(iso);
-  if (isNaN(d.getTime())) return null;
+  var d = toDate(iso);
+  if (!d) return null;
   var p = function (n) { return (n < 10 ? '0' : '') + n; };
   return p(d.getDate()) + '/' + p(d.getMonth() + 1) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
 }
@@ -843,9 +855,11 @@ function renderSourcesCard() {
   var rows = keys.map(function (k) {
     var v = src[k] || {};
     var done = num(v.done), rem = num(v.remaining), bad = num(v.failed), last = fmtWhenShort(v.last_done_at || v.updated_at);
+    var lc = liveCounts({ handle: String(k).replace(/^@/, ''), chat: qKeyChat(k) });
+    if (lc) { bad = lc.failed; rem = lc.queued; if (lc.done) done = lc.done; }
     return '<li class="row"><span class="ava blue">' + esc(String(k).replace(/^@/, '').slice(0, 1).toUpperCase()) + '</span>' +
       '<div class="row-main"><b>' + esc(k) + '</b>' +
-        '<span>نزل ' + (done == null ? '—' : done) + (bad ? ' · فشل ' + bad : '') + ' · فاضل ' + (rem == null ? '—' : rem) + ' · آخر تنزيل ' + (last || '—') + '</span></div>' +
+        '<span>نزل ' + (done == null ? '—' : done) + ' · مستني في الطابور ' + (rem == null ? '—' : rem) + ' · فشل ' + (bad == null ? '—' : bad) + ' · آخر تنزيل ' + (last || '—') + '</span></div>' +
       '<span class="pill">' + (num(v.jobs) == null ? '—' : num(v.jobs) + ' لينك') + '</span></li>';
   }).join('');
   return '<div class="card">' +
@@ -957,13 +971,70 @@ function sourceForUrl(u) {
 
 /* أرقام المصدر: جوب المصادر بيكتبها في fixed-sources.json نفسه.
    لو مش مكتوبة، بنقع على ردّ السيرفر في queue.json.sources. */
+/* أرقام المصدر محسوبة من الطابور نفسه — مش من ملف بيتكتب مرة في آخر الدورة.
+   قبل كده كانت بتفضل قديمة بين الدورات (تقول فاضل 1776 وفيه 94 مستني فعلًا). */
+function qKeyChat(k) {
+  var raw = String(k || '').replace(/^@/, '');
+  var m = /^c(\d+)$/.exec(raw);
+  if (m) return '-100' + m[1];
+  if (/^\d{6,}$/.test(raw)) return '-100' + raw;
+  return '';
+}
+
+function liveCounts(x) {
+  var keys = [];
+  if (x.handle) keys.push('/' + String(x.handle).replace(/^@/, '') + '/');
+  if (x.chat) keys.push('/' + String(x.chat).replace(/^-100/, '') + '/');
+  if (x.chat_id) keys.push('/' + String(x.chat_id).replace(/^-100/, '') + '/');
+  if (!keys.length) return null;
+  var done = 0, failed = 0, queued = 0, last = null;
+  links().forEach(function (l) {
+    var u = String(l.url || '');
+    var hit = false;
+    for (var i = 0; i < keys.length; i++) { if (u.indexOf(keys[i]) > -1) { hit = true; break; } }
+    if (!hit) return;
+    var st = stateAr(l.state);
+    if (st === 'اترفع') { done++; if (!last || String(l.updated_at || '') > last) last = l.updated_at || null; }
+    else if (st === 'فشل' || st === 'محجوب') failed++;
+    else if (st === 'مستني' || st === 'بيتنزل') queued++;
+  });
+  return { done: done, failed: failed, queued: queued, last: last };
+}
+
 function srcRuntime(x) {
+  var live = liveCounts(x);
+  var matched = num(x.matched);
+  if (live && (live.done || live.failed || live.queued)) {
+    return {
+      done: live.done, failed: live.failed, queued: live.queued,
+      remaining: (matched != null) ? Math.max(0, matched - live.done - live.failed - live.queued) : null,
+      matched: matched,
+      last: live.last || x.last_run_at || null, live: true
+    };
+  }
   if (x && (x.done != null || x.remaining != null)) {
-    return { done: num(x.done), remaining: num(x.remaining), failed: num(x.failed), last: x.last_run_at || null, own: true };
+    return { done: num(x.done), remaining: num(x.remaining), failed: num(x.failed), queued: null, matched: matched, last: x.last_run_at || null, live: false };
   }
   var c = srcCounters(x);
   if (!c) return null;
-  return { done: num(c.done), remaining: num(c.remaining), failed: num(c.failed), last: c.last_done_at || c.updated_at || null, own: false };
+  return { done: num(c.done), remaining: num(c.remaining), failed: num(c.failed), queued: null, matched: null, last: c.last_done_at || c.updated_at || null, live: false };
+}
+
+async function takeAllSource(id) {
+  busy(true);
+  try {
+    await writeSources(function (doc) {
+      (doc.sources || []).forEach(function (x) {
+        if (x.id !== id) return;
+        x.types = ALL_MEDIA.slice();
+        x.updated_at = new Date().toISOString();
+      });
+      return doc;
+    }, 'sources: take all types ' + id);
+    renderFixedSources();
+    toast('المصدر بقى ياخد كل حاجة — من الدورة الجاية');
+  } catch (e) { toast((e && e.text) || 'مش اتحفظ'); }
+  finally { busy(false); }
 }
 
 async function resumeSource(id) {
@@ -1136,15 +1207,22 @@ function renderFixedSources() {
     var handleTxt = x.handle || (x.chat && !numId ? String(x.chat) : '');
     // الاسم فوق، وتحته الرقم واليوزر — وما نكررش اللي هو أصلًا مكتوب فوق
     var idLine = [handleTxt, numId].filter(function (v) { return v && v !== name; }).join(' · ');
-    var typeTxt = (x.types && x.types.length) ? x.types.map(function (t) { return srcTypeLabel(t); }).join(' · ') : 'النوع مش متسجل';
+    var typeTxt = (x.types && x.types.length)
+      ? (ALL_MEDIA.every(function (t) { return x.types.indexOf(t) > -1; }) ? 'كل حاجة' : x.types.map(function (t) { return srcTypeLabel(t); }).join(' · '))
+      : 'كل حاجة';
     var cDone = rt ? rt.done : null, cRem = rt ? rt.remaining : null, cFail = rt ? rt.failed : null;
+    var cWait = rt ? rt.queued : null;
     var cLast = rt ? fmtWhenShort(rt.last) : null;
     var counters = rt
       ? '<div class="cnts" style="flex-wrap:wrap;margin-top:8px">' +
           '<span class="ct d">اتنشر ' + (cDone == null ? '—' : cDone) + '</span>' +
-          (cFail ? '<span class="ct f">فشل ' + cFail + '</span>' : '') +
-          '<span class="ct' + (cRem === 0 ? '' : ' z') + '">فاضل ' + (cRem == null ? '—' : cRem) + '</span>' +
-          (cLast ? '<span class="ct">آخر دورة ' + esc(cLast) + '</span>' : '') + '</div>'
+          '<span class="ct">مستني ' + (cWait == null ? '—' : cWait) + '</span>' +
+          '<span class="ct' + (cFail ? ' f' : '') + '">فشل ' + (cFail == null ? '—' : cFail) + '</span>' +
+          '<span class="ct' + (cRem === 0 ? '' : ' z') + '">باقي في القناة ' + (cRem == null ? '—' : cRem) + '</span>' +
+          (cLast ? '<span class="ct">آخر دورة ' + esc(cLast) + '</span>' : '') + '</div>' +
+          (rt.live && rt.matched != null
+            ? '<p class="srcline" style="margin:6px 0 0">من الطابور لحظة الفتح. مجموع القناة ' + rt.matched + ' = اتنشر ' + (cDone == null ? '—' : cDone) + ' + مستني ' + (cWait == null ? '—' : cWait) + ' + فشل ' + (cFail == null ? '—' : cFail) + ' + باقي ' + (cRem == null ? '—' : cRem) + '.</p>'
+            : (rt.live ? '<p class="srcline" style="margin:6px 0 0">من الطابور لحظة الفتح. مجموع القناة لسه مش متسجل، فمفيش «باقي» يتحسب.</p>' : ''))
       : '<p class="srcline" style="margin:8px 0 0">لسه مفيش أرقام للمصدر ده — بتظهر أول ما دورة تخلص.</p>';
     var confirm = SRC.confirm === x.id;
     var stTxt = doneAll ? 'خلص' : (on ? 'مفعّل' : 'موقوف');
@@ -1166,6 +1244,9 @@ function renderFixedSources() {
       '<details data-k="' + esc(x.id) + '"' + openAttr(x.id, confirm) + '><summary>تفاصيل وإعداد</summary>' +
       '<div style="margin-top:6px">' +
         srcKv('الوجهة', destText(x.target), 'openSrc(\'' + esc(x.id) + '\')') +
+        ((x.types && x.types.length && !ALL_MEDIA.every(function (t) { return x.types.indexOf(t) > -1; }))
+          ? '<div style="margin:8px 0"><button class="btn sm ghost" onclick="takeAllSource(\'' + esc(x.id) + '\')">خليه ياخد كل حاجة (فيديو · صور · ملفات)</button></div>'
+          : '') +
         srcKv('التعليق', capModeText(x.caption_mode) + (x.caption ? ' · ' + x.caption : ''), 'openSrc(\'' + esc(x.id) + '\')') +
         srcKv('الرياكشن', x.reaction || 'بدون', 'openSrc(\'' + esc(x.id) + '\')') +
         srcKv('اللغة', srcLang(x) || 'مش متسجلة في ملف المصدر') +
@@ -1181,10 +1262,33 @@ function renderFixedSources() {
       '</div></details>' +
     '</article>';
   }).join('');
+  // مصادر موجودة في الطابور ومش متسجلة في القائمة — من غيرها «فشل» فوق بيطلع صفر في الكروت
+  var reg = {};
+  list.forEach(function (x) {
+    if (x.handle) reg['@' + String(x.handle).replace(/^@/, '')] = 1;
+    if (x.chat) {
+      var dg = String(x.chat).replace(/^-100/, '');
+      reg['@' + dg] = 1;
+      reg['@c' + dg] = 1;        // الطابور بيكتب القناة الخاصة بصيغة @c<رقم>
+    }
+  });
+  var qsrc = sourcesMap() || {};
+  var extra = Object.keys(qsrc).filter(function (k) { return !reg[k]; });
+  var extraCard = extra.length
+    ? '<div class="card" style="margin-top:10px"><div class="card-h"><label>مصادر في الطابور مش متسجلة في القائمة</label><span class="hint">' + extra.length + '</span></div>' +
+      '<div class="steps">' + extra.map(function (k) {
+        var v = qsrc[k] || {};
+        var lc = liveCounts({ handle: String(k).replace(/^@/, ''), chat: qKeyChat(k) }) || {};
+        return '<div class="row"><div class="row-main"><b dir="ltr">' + esc(k) + '</b>' +
+          '<span>لينكات ' + (num(v.jobs) == null ? '—' : num(v.jobs)) + ' · اتنشر ' + (lc.done || 0) + ' · مستني ' + (lc.queued || 0) + ' · فشل ' + (lc.failed || 0) + '</span></div></div>';
+      }).join('') + '</div>' +
+      '<p class="note" style="margin:8px 0 0">دي لينكات دخلت الطابور من غير ما القناة تتسجل كمصدر ثابت، فمفيش دورة بتمسحها لوحدها. عشان تبقى مصدر دائم، ضيفها من «الصق لينكات».</p></div>'
+    : '';
   el.innerHTML = '<div class="card-h" style="margin:14px 0 0"><label><b>المصادر</b></label><span class="hint">' + list.length + '</span></div>' +
     (dryFlag() ? '<p class="note" style="color:#8f2318">مفتاح الأمان شغال: «ابدأ» بيفحص بس ومش بينسخ.</p>' : '') +
     (list.length ? '<div class="steps">' + rows + '</div>'
       : '<div class="card"><p class="note" style="margin:0">مفيش مصادر ثابتة لسه. ضيف قناة من «الصق لينكات» تحت.</p></div>') +
+    extraCard +
     '<details data-k="_global"' + openAttr('_global') + '><summary>إعداد المصادر وآخر الدورات</summary><div class="card">' +
     '<label class="fld" style="margin:0 0 2px"><span>عدد الملفات الافتراضي في الدورة</span>' +
       '<input id="perRunInput" dir="ltr" inputmode="numeric" value="' + esc(String(perRun())) + '" onchange="setPerRun(this.value)"></label>' +
@@ -1235,7 +1339,8 @@ async function runSource(id, dry) {
 }
 
 /* اختيار أنواع الملفات في شيت المصدر */
-var srcTypesSel = ['video'];
+var ALL_MEDIA = ['video', 'photo', 'document'];
+var srcTypesSel = ALL_MEDIA.slice();
 var SRC_TYPES = [['video', 'فيديو'], ['photo', 'صور'], ['document', 'ملفات وPDF'], ['text', 'نص']];
 function renderSrcTypes() {
   var el = q('#srcTypes');
@@ -1409,7 +1514,7 @@ async function addSourcesFrom(parsed, type, dest) {
         url: p.url || (p.handle ? 'https://t.me/' + String(p.handle).replace(/^@/, '') : null),
         handle: p.handle || null,
         chat: p.chat || null,
-        types: [normSrcType(type || 'video')],
+        types: type ? [normSrcType(type)] : ALL_MEDIA.slice(),
         target: dest || null,
         per_run: perRun(),
         enabled: true,
@@ -1423,7 +1528,7 @@ async function addSourcesFrom(parsed, type, dest) {
   return { added: added.length, dup: dup };
 }
 
-var PAGE_VER = 'v3s';
+var PAGE_VER = 'v3x';
 /* v3m: تنزيل كل ملفات الريبو — بيتبني في المتصفح من شجرة الريبو
    (الطريقة القديمة كانت بتحوّل لسيرفر تاني مش بيسمح للمتصفح، فكانت بتفشل دايمًا) */
 var CRC_TBL = (function () {
@@ -1883,6 +1988,16 @@ function renderFoot() {
 
 /* v20261231A: السبب الخام (main/second/ChatWriteForbidden…) مش مفهوم.
    بنترجمه لجملة بالبلدي + خطوة عملية، والخام بيفضل تحت في سطر صغير. */
+function errClassAr(c) {
+  var k = String(c || '').toLowerCase();
+  if (k === 'copy') return 'وقت النسخ';
+  if (k === 'executor') return 'وقت التنفيذ';
+  if (k === 'session') return 'الجلسة';
+  if (k === 'fetch') return 'وقت التنزيل';
+  if (k === 'scan') return 'وقت الفحص';
+  return 'نوع مش معروف';
+}
+
 function humanReason(raw) {
   var t = String(raw || '').toLowerCase();
   var has = function () { for (var i = 0; i < arguments.length; i++) if (t.indexOf(String(arguments[i]).toLowerCase()) > -1) return true; return false; };
@@ -2032,7 +2147,7 @@ function renderDetail() {
   var isBad2 = stateAr(l.state) === 'فشل' || stateAr(l.state) === 'محجوب';
   var errCard = l.error
     ? '<div class="card"><div class="card-h"><label>السبب</label></div>' +
-      '<p class="note" style="margin:0;color:#8f2318;white-space:pre-wrap">' + esc(l.error) + (l.error_class ? ' (' + esc(l.error_class) + ')' : '') + '</p></div>'
+      '<p class="note" style="margin:0;color:#8f2318;white-space:pre-wrap">' + esc(l.error) + (l.error_class ? ' · ' + esc(errClassAr(l.error_class)) : '') + '</p></div>'
     : '';
   box.innerHTML =
     '<div class="card"><div class="job-top"><span class="tico">' + typeIcon(l.type) + '</span>' +
@@ -2043,7 +2158,7 @@ function renderDetail() {
       (l.run_url ? '<i>·</i><a class="run-link" href="' + esc(l.run_url) + '" target="_blank" rel="noopener">افتح التشغيل</a>' : '') + '</div>' +
     '</div>' +
     (isBad2 ? errCard : '') +
-    (isBad2 ? '' :
+    (isBad2 || (c.done == null && c.skipped == null && c.remaining == null) ? '' :
     '<div class="stats3">' +
       '<div class="s3 d"><b>' + (c.done == null ? '—' : c.done) + '</b><span>خلص</span></div>' +
       '<div class="s3 s"><b>' + (c.skipped == null ? '—' : c.skipped) + '</b><span>اتخطى</span></div>' +
@@ -2063,7 +2178,9 @@ function renderDetail() {
 function jobTimeline(l) {
   // آخر خطوة: «اترفع» لما ينشر فعلًا، و«وقف» لما يفشل — قبل كده كانت بتقول اترفع على لينك فاشل
   var bad = stateAr(l.state) === 'فشل' || stateAr(l.state) === 'محجوب';
-  var lastLbl = bad ? 'وقف' : 'اترفع';
+  // لينك رجع الطابور بعد محاولة فاشلة: الخطوات اللي فاتت بتاعة المحاولة القديمة
+  var retry = String(l.step || '').indexOf('إعادة') > -1 || (stateAr(l.state) === 'مستني' && num(l.attempts) > 1);
+  var lastLbl = bad ? 'وقف' : (retry ? 'اترفع قبل كده' : 'اترفع');
   var defs = [['dispatched_at', 'اتبعت'], ['started_at', 'بدأ'], ['fetch_finished_at', 'نزل'], ['finished_at', lastLbl]];
   var any = defs.some(function (x) { return l[x[0]]; });
   var rows = defs.map(function (x) {
@@ -2073,7 +2190,7 @@ function jobTimeline(l) {
     return '<div class="step ' + cls + '"><span class="sdot"></span><b>' + x[1] + '</b>' +
       '<span class="stime">' + (at ? fmtWhen(at) : '—') + '</span></div>';
   }).join('');
-  return '<div class="card"><div class="card-h"><label>سجل اللينك</label><span class="hint">من ملف الطابور</span></div>' +
+  return '<div class="card"><div class="card-h"><label>سجل اللينك</label><span class="hint">' + (retry ? 'محاولة سابقة — اللينك رجع الطابور' : 'من ملف الطابور') + '</span></div>' +
     '<div class="steps">' + rows + '</div>' +
     (l.step ? '<p class="srcline">الخطوة الحالية: ' + esc(['failed','done','queued','running','blocked'].indexOf(String(l.step).toLowerCase()) > -1 ? stateAr(l.step) : l.step) + '</p>' : '') +
     (any ? '' : '<p class="note" style="margin:8px 0 0">المنفّذ مش بيسجّل أوقات الخطوات للينك ده لحد دلوقتي، فكله «—». الصفحة مش بتخمّن.</p>') +
@@ -2450,8 +2567,8 @@ function fmtClock(iso) {
 /* date with latin digits, Cairo time: 29/12 06:06 */
 function fmtWhen(iso) {
   if (!iso) return UNKNOWN;
-  var d = new Date(iso);
-  if (isNaN(d.getTime())) return UNKNOWN;
+  var d = toDate(iso);
+  if (!d) return UNKNOWN;
   var p = function (n) { return (n < 10 ? '0' : '') + n; };
   var dd = p(d.getDate()), mo = p(d.getMonth() + 1), hh = p(d.getHours()), mi = p(d.getMinutes());
   return dd + '/' + mo + ' ' + hh + ':' + mi;
