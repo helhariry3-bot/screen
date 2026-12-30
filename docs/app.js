@@ -502,13 +502,35 @@ async function loadLedger(force) {
   renderParseCard();          // التحذير في خانة اللزق محتاج السجل
 }
 
+function ledgerDoneKeys() {
+  var m = {};
+  ((LEDGER.data && LEDGER.data.entries) || []).forEach(function (e) {
+    if (e.state === 'done') m[urlKeyOf(e.url)] = 1;
+  });
+  return m;
+}
+function doneNoLedger() {
+  if (!LEDGER.loaded || !LEDGER.data) return [];
+  var m = ledgerDoneKeys();
+  return links().filter(function (l) {
+    return stateAr(l.state) === 'اترفع' && !m[urlKeyOf(l.url)];
+  });
+}
+function ledgerNoMedia(e) { return /مش فيها ملف|مفيهوش حاجة/.test(String((e && e.detail) || '')); }
+function ledgerFailCount() {
+  return ((LEDGER.data && LEDGER.data.entries) || []).filter(function (e) {
+    return e.state === 'failed' && !ledgerNoMedia(e);
+  }).length;
+}
 function ledgerFilter(e) {
   var removed = !!e.removed_at;
   if (LEDGER.filter === 'done') return e.state === 'done' && !removed;
-  if (LEDGER.filter === 'failed') return e.state === 'failed';
+  if (LEDGER.filter === 'failed') return e.state === 'failed' && !ledgerNoMedia(e);
+  if (LEDGER.filter === 'empty') return e.state === 'failed' && ledgerNoMedia(e);
   if (LEDGER.filter === 'removed') return e.state === 'done' && removed;
   return true;
 }
+function openLedgerFailed() { pushNav(); state.view = 'ledger'; state.tab = 'ledger'; LEDGER.filter = 'failed'; render(); }
 
 function setLedgerFilter(f) { LEDGER.filter = f; renderLedger(); }
 
@@ -536,12 +558,13 @@ function renderLedger() {
 
   var all = ((LEDGER.data && LEDGER.data.entries) || []).slice().reverse();
   var done = all.filter(function (e) { return e.state === 'done' && !e.removed_at; }).length;
-  var failed = all.filter(function (e) { return e.state === 'failed'; }).length;
+  var failed = all.filter(function (e) { return e.state === 'failed' && !ledgerNoMedia(e); }).length;
+  var emptyL = all.filter(function (e) { return e.state === 'failed' && ledgerNoMedia(e); }).length;
   var removed = all.filter(function (e) { return e.state === 'done' && e.removed_at; }).length;
   var rows = all.filter(ledgerFilter);
 
   var chips = [['all', 'الكل', all.length], ['done', 'اتنفذ', done],
-               ['failed', 'فشل', failed], ['removed', 'اتنفذ واتشال', removed]]
+               ['failed', 'فشل', failed], ['empty', 'مفيهوش حاجة', emptyL], ['removed', 'اتنفذ واتشال', removed]]
     .map(function (c) {
       return '<button class="mini' + (LEDGER.filter === c[0] ? ' pri' : '') + '" style="margin:0 0 6px 6px" onclick="setLedgerFilter(\'' + c[0] + '\')">' +
         esc(c[1]) + ' <b>' + c[2] + '</b></button>';
@@ -1531,6 +1554,19 @@ function destCaptions() {
   var d = srcDoc().captions;
   return (d && typeof d === 'object') ? d : {};
 }
+function capWarn() {
+  var fld = q('#srcCaption'), hint = q('#srcCapHint'), on = q('#srcCapMode .chip.on');
+  if (!fld || !hint) return;
+  var m = on ? on.dataset.m : '';
+  var txt = String(fld.value || '').trim();
+  if (m === 'n' && txt) {
+    hint.textContent = 'الوضع «بدون نص»: التعليق المحفوظ ده (' + txt.length + ' حرف) مش هيتنشر. دوس «تعليقي اللي تحت» لو عايزه ينزل.';
+    hint.style.color = 'var(--bad)';
+  } else {
+    hint.textContent = capModeText(m);
+    hint.style.color = '';
+  }
+}
 function loadCaptionFor(target) {
   target = resolveDestName(target || '');
   var x = srcList().filter(function (s) { return s.id === srcEdit; })[0] || {};
@@ -1541,11 +1577,11 @@ function loadCaptionFor(target) {
     fld.oninput = function () {
       var on = q('#srcCapMode .chip.on');
       if (this.value.trim() && on && on.dataset.m === 'n') pickCapMode('c');
+      capWarn();
     };
   }
   pickCapMode(c.mode);
-  var hint = q('#srcCapHint');
-  if (hint) hint.textContent = capModeText(c.mode);
+  capWarn();
   var lbl = q('#srcCapDest');
   if (lbl) {
     // الآيدي بيتعرض في bdi عشان علامة السالب ما تقفزش في وسط الكلام العربي
@@ -1579,8 +1615,7 @@ function openSrc(id) {
 }
 function pickCapMode(m) {
   qa('#srcCapMode .chip').forEach(function (c) { c.classList.toggle('on', c.dataset.m === m); });
-  var hint = q('#srcCapHint');
-  if (hint) hint.textContent = capModeText(m);
+  capWarn();
 }
 function setReaction(e) { q('#srcReaction').value = e; }
 function closeSrc() { q('#srcWrap').classList.remove('on'); document.body.classList.remove('sheetOn'); srcEdit = null; }
@@ -1701,7 +1736,7 @@ async function addSourcesFrom(parsed, type, dest) {
   return { added: added.length, dup: dup };
 }
 
-var PAGE_VER = 'v4r';
+var PAGE_VER = 'v4u';
 /* v3m: تنزيل كل ملفات الريبو — بيتبني في المتصفح من شجرة الريبو
    (الطريقة القديمة كانت بتحوّل لسيرفر تاني مش بيسمح للمتصفح، فكانت بتفشل دايمًا) */
 var CRC_TBL = (function () {
@@ -2102,6 +2137,8 @@ function renderRun(isTg) {
   var running = all.filter(function (l) { return stateAr(l.state) === 'بينزل'; });
   var runs = (RUNS.items || []).filter(function (x) { return x && x.status !== 'completed'; });
   var failed = all.filter(function (l) { var a = stateAr(l.state); return (a === 'فشل' || a === 'محجوب') && !noMedia(l); }).length;
+  if (!LEDGER.loaded) loadLedger();
+  var ledgerBad = ledgerFailCount();
   var items = running.map(function (l) {
     var c = counters(l), dn = destinationName(l);
     var has = c.total > 0 && c.done != null;
@@ -2124,7 +2161,9 @@ function renderRun(isTg) {
     items +
     (state.error ? '<p class="note" style="color:#8f2318">' + esc(state.error.text || 'خطأ') + '</p><button class="mini" onclick="load(false)">جرّب تاني</button> <button class="mini" onclick="openSetup()">الإعدادات</button>' : '') +
     (n ? '<p class="note">' + n + ' مستني' + (paused() ? ' (الإرسال موقوف)' : '') + '</p>' : '') +
-    (failed ? '<button class="mini" style="margin-top:8px;color:var(--bad)" onclick="openQueue(&#39;bad&#39;)">' + failed + ' فشل أو محجوب: راجعهم</button>' : '') +
+    (failed ? '<button class="mini" style="margin-top:8px;color:var(--bad)" onclick="openQueue(&#39;bad&#39;)">' + failed + ' فشل أو محجوب في الطابور: راجعهم</button>' : '') +
+    (ledgerBad ? '<button class="mini" style="margin-top:8px;color:var(--bad)" onclick="openLedgerFailed()">' + ledgerBad + ' فشل في السجل: راجعهم</button>' : '') +
+    (function () { var n = doneNoLedger().length; return n ? '<button class="mini" style="margin-top:8px;color:var(--bad)" onclick="pushNav();state.view=&#39;queue&#39;;state.tab=&#39;queue&#39;;state.qFilter=&#39;noledger&#39;;state.qLimit=40;render()">' + n + ' اترفعوا من غير ما يتسجلوا: راجعهم</button>' : ''; })() +
     '</div>';
 }
 
@@ -2259,7 +2298,13 @@ function renderQueue() {
   var isBad = function (l) { var s = stateAr(l.state); return (s === 'فشل' || s === 'محجوب') && !noMedia(l); };
   var badN = allL.filter(isBad).length;
   var emptyN = allL.filter(function (l) { return noMedia(l) && (stateAr(l.state) === 'فشل' || stateAr(l.state) === 'محجوب'); }).length;
-  var pool = (state.qFilter === 'bad') ? allL.filter(isBad) : allL.slice();
+  var noLed = doneNoLedger();
+  var noLedKeys = {};
+  noLed.forEach(function (l) { noLedKeys[urlKeyOf(l.url)] = 1; });
+  var pool = (state.qFilter === 'bad') ? allL.filter(isBad)
+    : (state.qFilter === 'noledger') ? noLed
+    : (state.qFilter === 'empty') ? allL.filter(function (l) { var a = stateAr(l.state); return noMedia(l) && (a === 'فشل' || a === 'محجوب'); })
+    : allL.slice();
   pool.sort(function (x, y) {
     var rx = isBad(x) ? 0 : 1, ry = isBad(y) ? 0 : 1;
     if (rx !== ry) return rx - ry;
@@ -2278,17 +2323,20 @@ function renderQueue() {
   var destLine = Object.keys(byDest).map(function (d) { return byDest[d] + ' في ' + destName(d); }).join(' · ');
   var bar = '<p class="qsum">الطابور: مستني <b>' + waitN + '</b> · فشل <b class="' + (badN ? 'bad' : '') + '">' + badN + '</b> · خلص <b>' + doneN + '</b>' +
       ' <span class="qsum-t">(المجموع ' + allL.length + ' بوست من أول ما اشتغل — ده مش كله مستني)</span></p>' +
+    (ledgerFailCount() ? '<p class="qsum-t" style="margin:-2px 0 8px">وفي <b>' + ledgerFailCount() + '</b> فشل مسجّل في السجل من محاولات قديمة — <a href="#" onclick="openLedgerFailed();return false" style="color:var(--bad)">افتحهم</a></p>' : '') +
     (destLine ? '<p class="qsum-t" style="margin:-2px 0 8px">خلصوا على فين: ' + esc(destLine) + ' — اللي في وجهة تانية مش في قناتك.</p>' : '') +
     '<div class="qbar">' +
     '<button class="chip' + (state.qFilter === 'bad' ? ' on' : '') + '" onclick="setQFilter(&#39;bad&#39;)">فشل أو محجوب (' + badN + ')</button>' +
-    (emptyN ? '<span class="chip" style="cursor:default;opacity:.75">مفيهوش حاجة (' + emptyN + ')</span>' : '') +
+    (noLed.length ? '<button class="chip' + (state.qFilter === 'noledger' ? ' on' : '') + '" style="color:var(--bad)" onclick="setQFilter(&#39;noledger&#39;)">اترفعوا من غير سجل (' + noLed.length + ')</button>' : '') +
+    (emptyN ? '<button class="chip' + (state.qFilter === 'empty' ? ' on' : '') + '" onclick="setQFilter(&#39;empty&#39;)">مفيهوش حاجة (' + emptyN + ')</button>' : '') +
     '<button class="chip' + (state.qFilter === 'all' ? ' on' : '') + '" onclick="setQFilter(&#39;all&#39;)">كل البوستات (' + allL.length + ')</button>' +
     '</div>' +
     (state.qFilter === 'bad' && badN
       ? '<div class="qbulk"><button class="btn sm" onclick="retryAllFailed()">رجّع الفاشل كله (' + badN + ') بوجهة المصدر الصح</button>' +
         '<span class="qbulk-t">بيرجّعهم مستنيين بوجهة المصدر الحالية، وبعدها يبدأ التشغيل لوحده.</span></div>'
       : '') +
-    (state.qFilter === 'bad' && !badN ? '<p class="note center" style="margin:0 0 10px">مفيش حاجة فاشلة أو محجوبة دلوقتي.</p>' : '');
+    (state.qFilter === 'bad' && !badN ? '<p class="note center" style="margin:0 0 10px">مفيش حاجة فاشلة أو محجوبة دلوقتي.</p>' : '') +
+    (state.qFilter === 'noledger' ? '<p class="note center" style="margin:0 0 10px">اللينكات دي الطابور بيقول عليها «اترفع»، ومفيش ليها أي سطر في السجل — يعني مش متحقق منها. الغلط في المنفّذ اللي مش بيسجّلها، مش في الصفحة.</p>' : '');
   var rows = shown.map(function (l) {
     var c = counters(l);
     var dname = destinationName(l);
@@ -2300,7 +2348,8 @@ function renderQueue() {
       '<summary><span class="tico">' + typeIcon(mediaOf(l) || l.type) + '</span>' +
         '<b class="qurl">' + (mediaLabel(l) ? '<span class="qtype">' + mediaLabel(l) + '</span> ' : '') + esc(rowLabel(l.url)) + '</b>' +
         '<span class="qsrc">' + esc(srcName || 'مصدر مش متسجل') + '</span>' +
-        '<span class="st ' + stateClass(l.state) + '">' + esc(stateLabel(l)) + '</span></summary>' +
+        '<span class="st ' + stateClass(l.state) + '">' + esc(stateLabel(l)) + '</span>' +
+        (noLedKeys[urlKeyOf(l.url)] ? '<span class="qtype" style="color:var(--bad)">مش مسجّل</span>' : '') + '</summary>' +
       '<div class="qbody">' +
       '<div class="meta"><span class="u">' + esc(l.url || '') + '</span><i>·</i><span>الوجهة: ' + esc(destText(l.destination)) + '</span><i>·</i><span>' + fmtSize(l.size_bytes) + '</span><i>·</i><span>' + esc(l.executor || 'المنفّذ لسه') + '</span>' +
         (l.run_url ? '<i>·</i><a class="run-link" href="' + esc(l.run_url) + '" target="_blank" rel="noopener">التشغيل</a>' : '') + '</div>' +
