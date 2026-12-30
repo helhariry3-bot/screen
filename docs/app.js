@@ -737,7 +737,11 @@ function render() {
   if (q('#footSub')) q('#footSub').style.display = hideFoot ? 'none' : 'block';
   q('#qbtn').style.display = (isSub || !configured()) ? 'none' : 'flex';
   q('#tabs').style.display = (state.view === 'detail' || state.view === 'setup') ? 'none' : 'grid';
-  q('#qcount').textContent = String(links().filter(function (l) { return stateAr(l.state) !== 'اترفع'; }).length);
+  // البادج اللي جنب «الطابور» = المستني فعلًا. الفاشل كان بيتحسب معاهم وكان بيوهم إن فيه شغل مستني.
+  q('#qcount').textContent = String(queuedCount());
+  var badN = links().filter(function (l) { var a = stateAr(l.state); return a === 'فشل' || a === 'محجوب'; }).length;
+  var qf = q('#qfail');
+  if (qf) { qf.textContent = 'فشل ' + badN; qf.hidden = badN === 0; }
   q('#qbtn').style.display = (isSub || !configured()) ? 'none' : 'flex';
 
   qa('.tab').forEach(function (b) { b.classList.toggle('active', b.dataset.tab === state.tab && state.view === state.tab); });
@@ -818,10 +822,10 @@ function renderSourcesCard() {
   var keys = Object.keys(src);
   var rows = keys.map(function (k) {
     var v = src[k] || {};
-    var done = num(v.done), rem = num(v.remaining), last = fmtWhenShort(v.last_done_at || v.updated_at);
+    var done = num(v.done), rem = num(v.remaining), bad = num(v.failed), last = fmtWhenShort(v.last_done_at || v.updated_at);
     return '<li class="row"><span class="ava blue">' + esc(String(k).replace(/^@/, '').slice(0, 1).toUpperCase()) + '</span>' +
       '<div class="row-main"><b>' + esc(k) + '</b>' +
-        '<span>نزل ' + (done == null ? '—' : done) + ' · فاضل ' + (rem == null ? '—' : rem) + ' · آخر تنزيل ' + (last || '—') + '</span></div>' +
+        '<span>نزل ' + (done == null ? '—' : done) + (bad ? ' · فشل ' + bad : '') + ' · فاضل ' + (rem == null ? '—' : rem) + ' · آخر تنزيل ' + (last || '—') + '</span></div>' +
       '<span class="pill">' + (num(v.jobs) == null ? '—' : num(v.jobs) + ' لينك') + '</span></li>';
   }).join('');
   return '<div class="card">' +
@@ -919,11 +923,11 @@ function srcCounters(x) {
    لو مش مكتوبة، بنقع على ردّ السيرفر في queue.json.sources. */
 function srcRuntime(x) {
   if (x && (x.done != null || x.remaining != null)) {
-    return { done: num(x.done), remaining: num(x.remaining), last: x.last_run_at || null, own: true };
+    return { done: num(x.done), remaining: num(x.remaining), failed: num(x.failed), last: x.last_run_at || null, own: true };
   }
   var c = srcCounters(x);
   if (!c) return null;
-  return { done: num(c.done), remaining: num(c.remaining), last: c.last_done_at || c.updated_at || null, own: false };
+  return { done: num(c.done), remaining: num(c.remaining), failed: num(c.failed), last: c.last_done_at || c.updated_at || null, own: false };
 }
 
 async function resumeSource(id) {
@@ -1091,13 +1095,18 @@ function renderFixedSources() {
     var rt = srcRuntime(x);
     var on = x.enabled !== false;
     var doneAll = !!x.finished;
-    var name = x.handle || x.chat || x.url || 'مصدر';
+    var name = x.title || x.handle || x.chat || x.url || 'مصدر';
+    var numId = String(x.chat_id || (x.chat && /^-?\d+$/.test(String(x.chat)) ? x.chat : '') || '');
+    var handleTxt = x.handle || (x.chat && !numId ? String(x.chat) : '');
+    // الاسم فوق، وتحته الرقم واليوزر — وما نكررش اللي هو أصلًا مكتوب فوق
+    var idLine = [handleTxt, numId].filter(function (v) { return v && v !== name; }).join(' · ');
     var typeTxt = (x.types && x.types.length) ? x.types.map(function (t) { return srcTypeLabel(t); }).join(' · ') : 'النوع مش متسجل';
-    var cDone = rt ? rt.done : null, cRem = rt ? rt.remaining : null;
+    var cDone = rt ? rt.done : null, cRem = rt ? rt.remaining : null, cFail = rt ? rt.failed : null;
     var cLast = rt ? fmtWhenShort(rt.last) : null;
     var counters = rt
       ? '<div class="cnts" style="flex-wrap:wrap;margin-top:8px">' +
           '<span class="ct d">اتنشر ' + (cDone == null ? '—' : cDone) + '</span>' +
+          (cFail ? '<span class="ct f">فشل ' + cFail + '</span>' : '') +
           '<span class="ct' + (cRem === 0 ? '' : ' z') + '">فاضل ' + (cRem == null ? '—' : cRem) + '</span>' +
           (cLast ? '<span class="ct">آخر دورة ' + esc(cLast) + '</span>' : '') + '</div>'
       : '<p class="srcline" style="margin:8px 0 0">لسه مفيش أرقام للمصدر ده — بتظهر أول ما دورة تخلص.</p>';
@@ -1107,7 +1116,7 @@ function renderFixedSources() {
     return '<article class="job' + ((on || doneAll) ? '' : ' fail') + '">' +
       '<div class="job-top"><span class="tico">' + typeIcon((x.types && x.types[0]) || 'video') + '</span>' +
         '<div class="job-main"><b dir="ltr" style="text-align:left;white-space:normal;word-break:break-all">' + esc(name) + '</b>' +
-          '<span class="url">' + esc(typeTxt + ' · ' + destText(x.target)) + '</span></div>' +
+          '<span class="url" style="white-space:normal;word-break:break-all">' + esc((idLine ? idLine + ' · ' : '') + typeTxt + ' · ' + destText(x.target)) + '</span></div>' +
         '<span class="st ' + stCls + '">' + stTxt + '</span></div>' +
       counters +
       (x.last_error ? '<p class="srcline" style="color:#8f2318;margin:6px 0 0">⚠️ آخر خطأ: ' + esc(x.last_error) +
@@ -1378,6 +1387,7 @@ async function addSourcesFrom(parsed, type, dest) {
   return { added: added.length, dup: dup };
 }
 
+var PAGE_VER = 'v3o';
 /* v3m: تنزيل كل ملفات الريبو — بيتبني في المتصفح من شجرة الريبو
    (الطريقة القديمة كانت بتحوّل لسيرفر تاني مش بيسمح للمتصفح، فكانت بتفشل دايمًا) */
 var CRC_TBL = (function () {
@@ -1498,6 +1508,7 @@ function renderSetup() {
       '<div class="sheet-acts" style="margin-top:8px">' +
         '<button class="btn ghost" onclick="grabRepo()">نزّل ملفات الريبو</button>' +
       '</div>' +
+      '<p class="note" id="verLine" style="margin:6px 0 0">نسخة الصفحة: ' + PAGE_VER + '</p>' +
       '<p class="note">التوكن محتاج صلاحية Contents: read/write على الريبو ده عشان يقرأ ويكتب ملف الطابور، وصلاحية Actions: write لو عايز يشغّل الـworkflow.</p>' +
     '</div>' +
     '<div class="card">' +
