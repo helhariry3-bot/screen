@@ -111,6 +111,13 @@ function srcTypeLabel(t) {
   return m[normSrcType(t)] || '—';
 }
 
+/* اسم مختصر للسطر: رقم البوست لو تليجرام، وإلا اسم الموقع */
+function rowLabel(u) {
+  var s = String(u || '');
+  var m = s.match(/t\.me\/(?:c\/)?[^\/]+\/(\d+)/);
+  if (m) return '#' + m[1];
+  return shortUrl(s);
+}
 function shortUrl(u) {
   try {
     var x = new URL(u);
@@ -919,6 +926,22 @@ function srcCounters(x) {
   return null;
 }
 
+/* المصدر اللي اللينك بتاعه بيخص — عشان نعرض اسمه ووجهته الحالية */
+function sourceForUrl(u) {
+  var list = (SRC.data && SRC.data.sources) || [];
+  var s = String(u || '');
+  for (var i = 0; i < list.length; i++) {
+    var x = list[i], keys = [];
+    if (x.handle) keys.push(String(x.handle).replace(/^@/, ''));
+    if (x.chat) keys.push(String(x.chat).replace(/^-100/, ''));
+    if (x.chat_id) keys.push(String(x.chat_id).replace(/^-100/, ''));
+    for (var k = 0; k < keys.length; k++) {
+      if (keys[k] && s.indexOf('/' + keys[k] + '/') > -1) return x;
+    }
+  }
+  return null;
+}
+
 /* أرقام المصدر: جوب المصادر بيكتبها في fixed-sources.json نفسه.
    لو مش مكتوبة، بنقع على ردّ السيرفر في queue.json.sources. */
 function srcRuntime(x) {
@@ -1387,7 +1410,7 @@ async function addSourcesFrom(parsed, type, dest) {
   return { added: added.length, dup: dup };
 }
 
-var PAGE_VER = 'v3o';
+var PAGE_VER = 'v3q';
 /* v3m: تنزيل كل ملفات الريبو — بيتبني في المتصفح من شجرة الريبو
    (الطريقة القديمة كانت بتحوّل لسيرفر تاني مش بيسمح للمتصفح، فكانت بتفشل دايمًا) */
 var CRC_TBL = (function () {
@@ -1861,23 +1884,35 @@ function renderQueue() {
   });
   var lim = num(state.qLimit) || 40;
   var shown = pool.slice(0, lim);
-  var bar = '<div class="qbar">' +
+  var waitN = allL.filter(function (l) { var a = stateAr(l.state); return a === 'مستني' || a === 'بيتنزل'; }).length;
+  var doneN = allL.length - badN - waitN;
+  var bar = '<p class="qsum">الطابور: مستني <b>' + waitN + '</b> · فشل <b class="' + (badN ? 'bad' : '') + '">' + badN + '</b> · اتنشر <b>' + doneN + '</b>' +
+      ' <span class="qsum-t">(المجموع ' + allL.length + ' من أول ما اشتغل — ده مش كله مستني)</span></p>' +
+    '<div class="qbar">' +
     '<button class="chip' + (state.qFilter === 'bad' ? ' on' : '') + '" onclick="setQFilter(&#39;bad&#39;)">فشل أو محجوب (' + badN + ')</button>' +
-    '<button class="chip' + (state.qFilter === 'all' ? ' on' : '') + '" onclick="setQFilter(&#39;all&#39;)">كل الطابور (' + allL.length + ')</button>' +
+    '<button class="chip' + (state.qFilter === 'all' ? ' on' : '') + '" onclick="setQFilter(&#39;all&#39;)">كل اللينكات (' + allL.length + ')</button>' +
     '</div>' +
+    (state.qFilter === 'bad' && badN
+      ? '<div class="qbulk"><button class="btn sm" onclick="retryAllFailed()">رجّع الفاشل كله (' + badN + ') بوجهة المصدر الصح</button>' +
+        '<span class="qbulk-t">بيرجّعهم مستنيين بوجهة المصدر الحالية، وبعدها يبدأ التشغيل لوحده.</span></div>'
+      : '') +
     (state.qFilter === 'bad' && !badN ? '<p class="note center" style="margin:0 0 10px">مفيش حاجة فاشلة أو محجوبة دلوقتي.</p>' : '');
   var rows = shown.map(function (l) {
     var c = counters(l);
     var dname = destinationName(l);
     var failed = stateAr(l.state) === 'فشل';
     var reason = l.error || l.error_class || null;
+    var srcObj = sourceForUrl(l.url);
+    var srcName = srcObj ? (srcObj.title || srcObj.handle || srcObj.chat || '') : '';
     return '<details class="qrow' + (failed ? ' qfail' : '') + '">' +
       '<summary><span class="tico">' + typeIcon(l.type) + '</span>' +
-        '<b class="qurl">' + esc(shortUrl(l.url)) + '</b>' +
+        '<b class="qurl">' + esc(rowLabel(l.url)) + '</b>' +
+        '<span class="qsrc">' + esc(srcName || 'مصدر مش متسجل') + '</span>' +
         '<span class="st ' + stateClass(l.state) + '">' + stateAr(l.state) + '</span></summary>' +
       '<div class="qbody">' +
-      '<div class="meta"><span class="u">' + esc(l.url || '') + '</span><i>·</i><span>' + fmtSize(l.size_bytes) + '</span><i>·</i><span>' + esc(l.executor || 'المنفّذ لسه') + '</span>' +
+      '<div class="meta"><span class="u">' + esc(l.url || '') + '</span><i>·</i><span>الوجهة: ' + esc(destText(l.destination)) + '</span><i>·</i><span>' + fmtSize(l.size_bytes) + '</span><i>·</i><span>' + esc(l.executor || 'المنفّذ لسه') + '</span>' +
         (l.run_url ? '<i>·</i><a class="run-link" href="' + esc(l.run_url) + '" target="_blank" rel="noopener">التشغيل</a>' : '') + '</div>' +
+      (failed ? '' :
       '<div class="mid">' +
         '<div class="cnt-line"><span class="cnt-lbl">العدّاد</span>' +
           '<span class="cnt-i">اتنشر <b>' + (c.done == null ? '—' : c.done) + '</b></span>' +
@@ -1888,7 +1923,7 @@ function renderQueue() {
           ? '<span class="resume-t">الأرقام دي بيتكتبها المنفّذ في ملف الطابور بعد ما يشتغل على اللينك — مش الصفحة.</span>'
           : '') +
         '<span class="resume-t">' + (num(l.resume_item) != null ? 'هيكمّل من عنصر <b>' + num(l.resume_item) + '</b>' : 'مش متسجل هيكمّل منين') + '</span>' +
-      '</div>' +
+      '</div>') +
       (failed ? (function () {
         var hr = humanReason(reason);
         return '<p class="err"><svg viewBox="0 0 24 24"><path d="M12 8v5M12 17h.01"/><circle cx="12" cy="12" r="9"/></svg>' + esc(hr.title) + '</p>' +
@@ -2173,7 +2208,12 @@ async function act(id, action, extra) {
         return doc;
       }
       if (action === 'retry') {
+        // الوجهة كانت متخزنة جوه المهمة — لو المصدر وجهته اتغيرت، الإعادة القديمة بتفشل تاني
+        var src = sourceForUrl(job.url);
+        if (src && src.target) { job.target = src.target; job.target_explicit = true; }
+        job.attempts = (parseInt(job.attempts, 10) || 0) + 1;
         job.state = 'queued';
+        job.step = 'إعادة محاولة';
         job.error_class = null;
         job.updated_at = new Date().toISOString();
         if (job.detail && typeof job.detail === 'object') delete job.detail.error;
@@ -2192,6 +2232,37 @@ async function act(id, action, extra) {
     if (action === 'dest' && extra) rememberDest(extra);
     await load(false);
     toast(action === 'remove' ? 'اتشال من الطابور' : (action === 'retry' ? 'رجع مستني' : (action === 'dest' ? 'الوجهة اتحددت' : 'اتقدّم')));
+  } catch (e) { state.error = e; render(); toast(e.text || 'حصل خطأ'); }
+  finally { busy(false); }
+}
+
+async function retryAllFailed() {
+  if (!configured()) { openSetup(); return; }
+  var bad = links().filter(function (l) { var a = stateAr(l.state); return a === 'فشل' || a === 'محجوب'; });
+  if (!bad.length) { toast('مفيش حاجة فاشلة'); return; }
+  if (!window.confirm('أرجّع ' + bad.length + ' لينك للطابور بوجهة المصدر الحالية؟')) return;
+  busy(true);
+  var n = 0;
+  try {
+    await writeQueue(function (doc) {
+      (doc.jobs || []).forEach(function (j) {
+        if (String(j.state) !== 'failed') return;
+        var src = sourceForUrl(j.url);
+        if (src && src.target) { j.target = src.target; j.target_explicit = true; }
+        j.attempts = (parseInt(j.attempts, 10) || 0) + 1;
+        j.state = 'queued';
+        j.step = 'إعادة محاولة';
+        j.error_class = null;
+        j.updated_at = new Date().toISOString();
+        if (j.detail && typeof j.detail === 'object') delete j.detail.error;
+        n++;
+      });
+      doc.updated_at = Math.floor(Date.now() / 1000);
+      return doc;
+    }, 'queue: retry all failed from mini app');
+    if (!paused()) { try { await dispatch(); } catch (e) { } }
+    await load(false);
+    toast(n + ' لينك رجع للطابور');
   } catch (e) { state.error = e; render(); toast(e.text || 'حصل خطأ'); }
   finally { busy(false); }
 }
