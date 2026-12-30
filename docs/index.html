@@ -258,6 +258,19 @@ body.busy{opacity:.75}
 .kv span{color:var(--muted);flex:0 0 auto;font-size:12.5px}
 .kv b{font-weight:600;color:var(--ink);text-align:left;direction:ltr;word-break:break-all;min-width:0}
 .kv b[dir="rtl"]{direction:rtl;text-align:right}
+/* الترتيب الجديد */
+.scroll{padding-bottom:16px}
+.foot{position:static;flex:0 0 auto;z-index:auto}
+.tabs{gap:0;padding:4px 4px calc(4px + env(safe-area-inset-bottom,0px));background:#fff;border-top:1px solid var(--line)}
+.tab{height:52px;border:0;border-radius:10px;flex-direction:column;justify-content:center;align-items:center;gap:2px}
+.tab.active{box-shadow:none;background:#eaf3fe;color:#0b5aa8}
+summary{cursor:pointer;min-height:48px;display:flex;align-items:center;font-weight:700;color:#0b5aa8}
+#pasteWrap>summary{justify-content:center;border:1.5px dashed #b9c6d6;border-radius:13px;background:#fff;margin:14px 0}
+.bar{height:8px;border-radius:9px;background:#e8edf3;overflow:hidden;margin-top:6px}
+.bar i{display:block;height:100%;background:var(--pri)}
+.run-item{border-top:1px solid #eef2f7;padding:10px 0 0;margin-top:10px}
+#fixedSources .job-main b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap!important}
+#fixedSources .job-main .url{direction:rtl}
 </style>
 </head>
 <body>
@@ -276,34 +289,13 @@ body.busy{opacity:.75}
     </button>
   </header>
 
-  <nav class="tabs" id="tabs">
-    <button class="tab active" data-tab="telegram" onclick="setTab('telegram')">
-      <svg viewBox="0 0 24 24"><path d="M21 4L3 11l5 2 2 6 3-4 5 3 3-14z"/></svg>
-      تليجرام
-    </button>
-    <button class="tab" data-tab="sites" onclick="setTab('sites')">
-      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c3 3 3 13 0 16M12 4c-3 3-3 13 0 16"/></svg>
-      مواقع
-    </button>
-    <button class="tab" data-tab="search" onclick="setTab('search')">
-      <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>
-      صور
-    </button>
-    <button class="tab" data-tab="filters" onclick="setTab('filters')">
-      <svg viewBox="0 0 24 24"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></svg>
-      الفلاتر
-    </button>
-    <button class="tab" data-tab="ledger" onclick="setTab('ledger')">
-      <svg viewBox="0 0 24 24"><path d="M5 4h14v16H5z"/><path d="M9 8h6M9 12h6M9 16h4"/></svg>
-      السجل
-    </button>
-  </nav>
 
   <main class="scroll" id="scroll">
     <section class="view" id="view-setup"><div id="setupBox"></div></section>
     <section class="view" id="view-telegram">
       <div id="runCard"></div>
-      <div id="composeBox"></div>
+      <div id="fixedSources"></div>
+      <details id="pasteWrap" ontoggle="syncFoot()"><summary>الصق لينكات</summary><div id="composeBox"></div></details>
     </section>
     <section class="view" id="view-sites"><div id="composeBoxWeb"></div></section>
     <section class="view" id="view-queue"><div id="queueBox"></div></section>
@@ -322,6 +314,29 @@ body.busy{opacity:.75}
     <div class="sub" id="footSub"></div>
   </div>
 
+  <nav class="tabs" id="tabs">
+    <button class="tab active" data-tab="telegram" onclick="setTab('telegram')">
+      <svg viewBox="0 0 24 24"><path d="M21 4L3 11l5 2 2 6 3-4 5 3 3-14z"/></svg>
+      الرئيسية
+    </button>
+    <button class="tab" data-tab="sites" onclick="setTab('sites')">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c3 3 3 13 0 16M12 4c-3 3-3 13 0 16"/></svg>
+      مواقع
+    </button>
+    <button class="tab" data-tab="search" onclick="setTab('search')">
+      <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>
+      بحث
+    </button>
+    <button class="tab" data-tab="filters" onclick="setTab('filters')">
+      <svg viewBox="0 0 24 24"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></svg>
+      الفلاتر
+    </button>
+    <button class="tab" data-tab="ledger" onclick="setTab('ledger')">
+      <svg viewBox="0 0 24 24"><path d="M5 4h14v16H5z"/><path d="M9 8h6M9 12h6M9 16h4"/></svg>
+      السجل
+    </button>
+  </nav>
+
   <div class="sheet-wrap" id="destWrap" onclick="if(event.target===this)closeDest()">
     <div class="sheet">
       <div class="grab"></div>
@@ -329,7 +344,7 @@ body.busy{opacity:.75}
         <button class="icon-btn" onclick="closeDest()" aria-label="قفل"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       </div>
       <p class="note" style="margin:-6px 0 10px">اللينك ده هيروح على الوجهة اللي تختارها.</p>
-      <ul class="dest-list" id="destList"></ul>
+      <ul class="dest-list" id="destSheetList"></ul>
       <label class="fld" style="margin-top:10px"><span>أو اكتب وجهة جديدة</span><input id="destInput2" dir="auto" placeholder="اسم القناة أو المجموعة"></label>
       <div class="sheet-acts" style="margin-top:6px">
         <button class="btn" onclick="saveDest()">حفظ</button>
@@ -372,7 +387,7 @@ body.busy{opacity:.75}
 
   <div class="toast" id="toast"></div>
 </div>
-<script src="app.js?v=20261230Q"></script>
+<script src="app.js?v=20261230U"></script>
 </body>
 </html>
 
