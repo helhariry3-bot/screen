@@ -1378,6 +1378,25 @@ async function addSourcesFrom(parsed, type, dest) {
   return { added: added.length, dup: dup };
 }
 
+/* v3j: تنزيل كل ملفات الريبو كأرشيف واحد (بالتوكن المحفوظ في المتصفح) */
+async function grabRepo() {
+  try {
+    var url = cfg.api + '/repos/' + cfg.repo + '/tarball/' + encodeURIComponent(cfg.branch);
+    var r = await fetch(url, { headers: ghHeaders() });
+    if (!r.ok) { toast('مش قادر أنزّل الريبو: ' + r.status); return; }
+    var blob = await r.blob();
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = String(cfg.repo).replace('/', '-') + '.tar.gz';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+    toast('اتنزّل أرشيف الريبو');
+  } catch (e) {
+    toast('فشل التنزيل');
+  }
+}
+
 /* v3i: تنزيل ملف من الريبو للجهاز (بالتوكن المحفوظ في المتصفح) */
 async function grabFile(path) {
   path = path || '.github/workflows/copy.yml';
@@ -1419,7 +1438,7 @@ function renderSetup() {
         '<button class="btn ghost" onclick="clearToken()">امسح التوكن</button>' +
       '</div>' +
       '<div class="sheet-acts" style="margin-top:8px">' +
-        '<button class="btn ghost" onclick="grabFile(\'.github/workflows/copy.yml\')">نزّل copy.yml</button>' +
+        '<button class="btn ghost" onclick="grabRepo()">نزّل ملفات الريبو</button>' +
       '</div>' +
       '<p class="note">التوكن محتاج صلاحية Contents: read/write على الريبو ده عشان يقرأ ويكتب ملف الطابور، وصلاحية Actions: write لو عايز يشغّل الـworkflow.</p>' +
     '</div>' +
