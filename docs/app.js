@@ -701,7 +701,12 @@ async function loadRepoDests() {
     var body = await r.json();
     var doc = JSON.parse(b64decode(body.content));
     state.repoDests = (doc && Array.isArray(doc.dests)) ? doc.dests : [];
+    // أسماء الوجهات من الريبو — من غيرها القايمة كانت أرقام ومش بيلاقي «Dance»
+    state.repoDests.forEach(function (d) {
+      if (d && d.id != null && d.name) DEST_NAMES[String(d.id)] = String(d.name);
+    });
   } catch (e) { state.repoDests = []; }
+  if (state.view === 'telegram' || state.view === 'sites') { try { renderCompose(); } catch (e) { } }
 }
 
 function destinations() {
@@ -1611,7 +1616,7 @@ async function addSourcesFrom(parsed, type, dest) {
   return { added: added.length, dup: dup };
 }
 
-var PAGE_VER = 'v4g';
+var PAGE_VER = 'v4j';
 /* v3m: تنزيل كل ملفات الريبو — بيتبني في المتصفح من شجرة الريبو
    (الطريقة القديمة كانت بتحوّل لسيرفر تاني مش بيسمح للمتصفح، فكانت بتفشل دايمًا) */
 var CRC_TBL = (function () {
@@ -1797,6 +1802,26 @@ function onRange(el) {
   saveDraft();
 }
 
+/* لو كتب اسم وجهة معروفة، بنحوّله لرقمها بدل ما يتبعت اسم مش معروف للبوت */
+function resolveDestName(v) {
+  var t = String(v || '').trim();
+  if (!t) return '';
+  if (/^-?\d+$/.test(t) || /^@/.test(t)) return t;
+  var hit = '';
+  Object.keys(DEST_NAMES).forEach(function (id) {
+    if (String(DEST_NAMES[id]).trim().toLowerCase() === t.toLowerCase()) hit = id;
+  });
+  return hit || t;
+}
+
+function pickDest(id) {
+  var d = curDraft();
+  d.dest = (String(d.dest || '') === String(id)) ? '' : String(id);
+  saveDraft();
+  renderCompose();
+  toast(d.dest ? ('الوجهة: ' + destName(d.dest)) : 'الوجهة الافتراضية');
+}
+
 function onDraft(kind, val) {
   var d = curDraft();
   d[kind] = val;
@@ -1938,8 +1963,13 @@ function renderCompose() {
 
   var dests = destinations();
   var destOpts = destOptionsHtml();
-  var destField = '<label class="fld"><span>الوجهة (اختياري، وتقدر تكتب واحدة جديدة)</span>' +
-    '<input id="destInput" dir="auto" list="destList" oninput="onDraft(\'dest\', this.value)" value="' + esc(d.dest || '') + '" placeholder="' + (dests.length ? esc(destName(dests[0])) : 'اسم القناة أو المجموعة') + '">' +
+  var destChips = (dests || []).map(function (id) {
+    var on = String(d.dest || '') === String(id);
+    return '<button class="chip' + (on ? ' on' : '') + '" onclick="pickDest(\'' + esc(String(id)) + '\')">' + esc(destName(id)) + '</button>';
+  }).join('');
+  var destField = (destChips ? '<div class="chips" style="flex-wrap:wrap;gap:6px;margin-bottom:8px">' + destChips + '</div>' : '') +
+    '<label class="fld"><span>أو اكتب وجهة تانية</span>' +
+    '<input id="destInput" dir="auto" list="destList" oninput="onDraft(\'dest\', resolveDestName(this.value))" value="' + esc(d.dest ? (DEST_NAMES[String(d.dest)] || d.dest) : '') + '" placeholder="' + (dests.length ? esc(destName(dests[0])) : 'اسم القناة أو المجموعة') + '">' +
     '<datalist id="destList">' + destOpts + '</datalist></label>';
 
   var sourcesHtml = '';
