@@ -31,6 +31,7 @@ var state = {
   detailId: null,
   types: { telegram: ['video'], web: [] },
   repoDests: [],   // وجهات البوت زي ما هي في الريبو (destinations.json)
+  pvKey: null,        // الشاشة اللي المعاينة جت منها (telegram/web) — عشان النوع والوجهة ما يضيعوش
   pvDetail: null      // فهرس لينك في شاشة «تفاصيل» جوه المعاينة (null = قايمة المعاينة)
 };
 
@@ -79,6 +80,8 @@ function stateClass(s) {
   return 'wait';
 }
 function typeIcon(t) {
+  if (t === 'photo') t = 'images';
+  if (t === 'document') t = 'doc';
   if (t === 'audio') return '<svg viewBox="0 0 24 24"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg>';
   if (t === 'doc') return '<svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8l-5-5z"/><path d="M14 3v5h5"/></svg>';
   if (t === 'images') return '<svg viewBox="0 0 24 24"><rect x="7" y="3" width="14" height="12" rx="2.5"/><circle cx="11.5" cy="7.5" r="1.4"/><path d="M8 13l3.5-3.5 3 3 2-1.5 3 2.5"/><path d="M17 18.5A3.5 3.5 0 0113.5 21H6a3 3 0 01-3-3v-7.5A3.5 3.5 0 016.5 7"/></svg>';
@@ -86,7 +89,7 @@ function typeIcon(t) {
   return '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9l5 3-5 3V9z"/></svg>';
 }
 function typeLabel(t) {
-  var m = { video: 'فيديو', audio: 'صوت', doc: 'PDF', images: 'صور', image: 'صور' };
+  var m = { video: 'فيديو', audio: 'صوت', doc: 'PDF', images: 'صور', image: 'صور', photo: 'صور', document: 'ملفات وPDF', text: 'نص' };
   return m[t] || '—';
 }
 
@@ -141,7 +144,7 @@ function parseLink(raw) {
   try { u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(s) ? s : 'https://' + s); }
   catch (e) { return { kind: 'invalid', reason: 'ده مش لينك' }; }
   var host = String(u.hostname || '').toLowerCase();
-  if (!TG_HOST_RE.test(host)) return { kind: 'web', url: s, label: shortUrl(s) };
+  if (!TG_HOST_RE.test(host)) return { kind: 'web', url: u.href, label: shortUrl(s) };
   var seg = u.pathname.split('/').filter(Boolean);
   if (!seg.length) return { kind: 'invalid', reason: 'لينك تليجرام من غير اسم قناة' };
   var first = seg[0].toLowerCase();
@@ -706,7 +709,14 @@ function destinationName(l) {
 
 /* ---------- rendering ---------- */
 function render() {
-  q('#hdrTitle').textContent = state.view === 'queue' ? 'الطابور' : (state.view === 'detail' ? 'تفاصيل اللينك' : (state.view === 'setup' ? 'الإعداد' : (state.view === 'search' ? 'بحث صور' : (state.view === 'preview' ? (state.pvDetail != null ? 'تفاصيل' : 'معاينة') : 'روابط'))));
+  q('#hdrTitle').textContent = state.view === 'queue' ? 'الطابور'
+    : state.view === 'detail' ? 'تفاصيل اللينك'
+    : state.view === 'setup' ? 'الإعداد'
+    : state.view === 'search' ? 'بحث صور'
+    : state.view === 'filters' ? 'الفلاتر'
+    : state.view === 'ledger' ? 'السجل'
+    : state.view === 'preview' ? (state.pvDetail != null ? 'تفاصيل' : 'معاينة')
+    : state.view === 'sites' ? 'مواقع' : 'الرئيسية';
   var sub = '';
   if (state.view === 'queue') {
     var rs = runState();
@@ -717,7 +727,7 @@ function render() {
   if (state.view === 'preview') sub = 'شوف اللي هينزل قبل ما تدخّله';
   if (state.view === 'filters') sub = 'شرط ← وجهة';
   if (state.view === 'ledger') sub = 'إيه اللي اتنشر فعلًا';
-  if (state.view === 'telegram' || state.view === 'sites') sub = state.view === 'telegram' ? 'الصق اللينكات، اختار النوع، دخّل الطابور' : 'أي لينك من بره';
+  if (state.view === 'telegram' || state.view === 'sites') sub = state.view === 'telegram' ? '' : 'أي لينك من بره';
   q('#hdrSub').textContent = sub;
 
   var isSub = (state.view === 'queue' || state.view === 'detail' || state.view === 'setup');
@@ -725,7 +735,7 @@ function render() {
   if (q('#footBtn')) q('#footBtn').style.display = hideFoot ? 'none' : 'block';
   if (q('#footSub')) q('#footSub').style.display = hideFoot ? 'none' : 'block';
   q('#qbtn').style.display = (isSub || !configured()) ? 'none' : 'flex';
-  q('#tabs').style.display = isSub ? 'none' : 'flex';
+  q('#tabs').style.display = (state.view === 'detail' || state.view === 'setup') ? 'none' : 'grid';
   q('#qcount').textContent = String(links().filter(function (l) { return stateAr(l.state) !== 'اترفع'; }).length);
   q('#qbtn').style.display = (isSub || !configured()) ? 'none' : 'flex';
 
@@ -735,6 +745,7 @@ function render() {
   if (v) v.classList.add('on');
 
   if (state.view === 'telegram' || state.view === 'sites') renderCompose();
+  if (state.view === 'telegram') renderFixedSources();
   if (state.view === 'queue') renderQueue();
   if (state.view === 'detail') renderDetail();
   if (state.view === 'setup') renderSetup();
@@ -743,6 +754,7 @@ function render() {
   if (state.view === 'filters') renderFilters();
   if (state.view === 'ledger') renderLedger();
   renderFoot();
+  syncFoot();
 }
 
 
@@ -1071,6 +1083,9 @@ function renderFixedSources() {
     return;
   }
   var list = srcList();
+  if (el.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') { renderRun(true); return; }
+  var opened = qa('details[data-k]', el).filter(function (d) { return d.open; }).map(function (d) { return d.dataset.k; });
+  var openAttr = function (k, force) { return (force || opened.indexOf(k) > -1) ? ' open' : ''; };
   var rows = list.map(function (x) {
     var rt = srcRuntime(x);
     var on = x.enabled !== false;
@@ -1086,13 +1101,23 @@ function renderFixedSources() {
           (cLast ? '<span class="ct">آخر دورة ' + esc(cLast) + '</span>' : '') + '</div>'
       : '<p class="srcline" style="margin:8px 0 0">لسه مفيش أرقام للمصدر ده — بتظهر أول ما دورة تخلص.</p>';
     var confirm = SRC.confirm === x.id;
-    var stTxt = doneAll ? 'خلص' : (on ? 'شغال' : 'موقوف');
+    var stTxt = doneAll ? 'خلص' : (on ? 'مفعّل' : 'موقوف');
     var stCls = doneAll ? 'dl' : (on ? 'up' : 'wait');
     return '<article class="job' + ((on || doneAll) ? '' : ' fail') + '">' +
       '<div class="job-top"><span class="tico">' + typeIcon((x.types && x.types[0]) || 'video') + '</span>' +
         '<div class="job-main"><b dir="ltr" style="text-align:left;white-space:normal;word-break:break-all">' + esc(name) + '</b>' +
           '<span class="url">' + esc(typeTxt + ' · ' + destText(x.target)) + '</span></div>' +
         '<span class="st ' + stCls + '">' + stTxt + '</span></div>' +
+      counters +
+      (x.last_error ? '<p class="srcline" style="color:#8f2318;margin:6px 0 0">⚠️ آخر خطأ: ' + esc(x.last_error) +
+        (x.last_error_at ? ' (' + esc(fmtWhenShort(x.last_error_at)) + ')' : '') + '</p>' : '') +
+      '<div class="acts">' +
+        '<button class="btn sm ghost" onclick="runSource(\'' + esc(x.id) + '\', true)">معاينة</button>' +
+        (doneAll
+          ? '<button class="btn sm ghost" onclick="resumeSource(\'' + esc(x.id) + '\')">رجّع شغال</button>'
+          : '<button class="btn sm" onclick="runSource(\'' + esc(x.id) + '\', false)">ابدأ</button>') +
+      '</div>' +
+      '<details data-k="' + esc(x.id) + '"' + openAttr(x.id, confirm) + '><summary>تفاصيل وإعداد</summary>' +
       '<div style="margin-top:6px">' +
         srcKv('الوجهة', destText(x.target), 'openSrc(\'' + esc(x.id) + '\')') +
         srcKv('التعليق', capModeText(x.caption_mode) + (x.caption ? ' · ' + x.caption : ''), 'openSrc(\'' + esc(x.id) + '\')') +
@@ -1101,23 +1126,20 @@ function renderFixedSources() {
         srcKv('التوقيت', srcTime(x) || 'مجدول من الريبو (كل ٣ ساعات)') +
         srcKv('كل دورة', (num(x.per_run) || perRun()) + ' ملف', 'openSrc(\'' + esc(x.id) + '\')') +
       '</div>' +
-      counters +
-      (x.last_error ? '<p class="srcline" style="color:#8f2318;margin:6px 0 0">⚠️ آخر خطأ: ' + esc(x.last_error) +
-        (x.last_error_at ? ' (' + esc(fmtWhenShort(x.last_error_at)) + ')' : '') + '</p>' : '') +
       '<div class="acts" style="flex-wrap:wrap">' +
-        '<button class="btn sm ghost" onclick="runSource(\'' + esc(x.id) + '\', true)">معاينة</button>' +
-        '<button class="btn sm" onclick="runSource(\'' + esc(x.id) + '\', false)">ابدأ</button>' +
-        (doneAll
-          ? '<button class="btn sm ghost" onclick="resumeSource(\'' + esc(x.id) + '\')">رجّع شغال</button>'
-          : '<button class="btn sm ghost" onclick="toggleSource(\'' + esc(x.id) + '\')">' + (on ? 'إيقاف' : 'تشغيل') + '</button>') +
+        (doneAll ? '' : '<button class="btn sm ghost" onclick="toggleSource(\'' + esc(x.id) + '\')">' + (on ? 'إيقاف المصدر' : 'تفعيل المصدر') + '</button>') +
         (confirm
           ? '<button class="btn sm danger" onclick="removeSource(\'' + esc(x.id) + '\', true)">أكّد الشيل</button>' +
             '<button class="btn sm ghost" onclick="removeSource(\'' + esc(x.id) + '\', false)">إلغاء</button>'
           : '<button class="btn sm ghost" onclick="removeSource(\'' + esc(x.id) + '\', false)">شيل</button>') +
-      '</div>' +
+      '</div></details>' +
     '</article>';
   }).join('');
-  el.innerHTML = runsCard() + '<div class="card">' + head +
+  el.innerHTML = '<div class="card-h" style="margin:14px 0 0"><label><b>المصادر</b></label><span class="hint">' + list.length + '</span></div>' +
+    (dryFlag() ? '<p class="note" style="color:#8f2318">مفتاح الأمان شغال: «ابدأ» بيفحص بس ومش بينسخ.</p>' : '') +
+    (list.length ? '<div class="steps">' + rows + '</div>'
+      : '<div class="card"><p class="note" style="margin:0">مفيش مصادر ثابتة لسه. ضيف قناة من «الصق لينكات» تحت.</p></div>') +
+    '<details data-k="_global"' + openAttr('_global') + '><summary>إعداد المصادر وآخر الدورات</summary><div class="card">' +
     '<label class="fld" style="margin:0 0 2px"><span>عدد الملفات الافتراضي في الدورة</span>' +
       '<input id="perRunInput" dir="ltr" inputmode="numeric" value="' + esc(String(perRun())) + '" onchange="setPerRun(this.value)"></label>' +
     '<div class="kv" style="margin-top:8px"><span>النسخ الفعلي</span>' +
@@ -1128,14 +1150,20 @@ function renderFixedSources() {
     (dryFlag()
       ? '<p class="note" style="margin:6px 0 0;color:#8f2318">مفتاح الأمان شغال: كل الدورات فحص بس — مفيش نسخ ولا كتابة، حتى لو دُست «ابدأ».</p>'
       : '<p class="note" style="margin:6px 0 0">النسخ الفعلي شغال: «ابدأ» بينسخ ويرفع على وجهة المصدر.</p>') +
-    '<p class="note" style="margin:0">كل مصدر ليه صفوفه: الوجهة والتعليق والرياكشن وعدد الملفات — اضغط على أي صف تعدّله. الأرقام وآخر خطأ بيكتبهم جوب المصادر في fixed-sources.json.</p></div>' +
-    (list.length ? '<div class="steps">' + rows + '</div>'
-      : '<div class="card"><p class="note" style="margin:0">مفيش مصادر ثابتة لسه. الصق لينك قناة (t.me/اسم) في تاب «تليجرام» واضغط «أضف للطابور».</p></div>');
+    '<p class="note" style="margin:0">كل مصدر ليه صفوفه: الوجهة والتعليق والرياكشن وعدد الملفات — اضغط على أي صف تعدّله. الأرقام وآخر خطأ بيكتبهم جوب المصادر في fixed-sources.json.</p>' +
+    '</div>' + runsCard() +
+    '<button class="mini" onclick="openSetup()">الإعدادات (الريبو والتوكن)</button></details>';
+  renderRun(true);
 }
 
 /* ---------- تشغيل مصدر واحد: معاينة (dry) أو دورة حقيقية ---------- */
 async function runSource(id, dry) {
   if (!configured()) { openSetup(); return; }
+  var sx = srcList().filter(function (s) { return s.id === id; })[0];
+  if (sx && sx.finished && !dry) {
+    toast('المصدر ده معلّم «خلص» — دوس «رجّع شغال» الأول');
+    return;
+  }
   busy(true);
   try {
     var r = await fetch(cfg.api + '/repos/' + cfg.repo + '/actions/workflows/sources.yml/dispatches', {
@@ -1398,18 +1426,24 @@ function connectionText() {
 
 /* ---------- المسودة: اللينك والوجهة بيفضلوا موجودين مهما اتغيّر النوع أو اتعاد الرسم ---------- */
 function draftKey() { return state.view === 'telegram' ? 'telegram' : 'web'; }
+/* v20261230R: وقت المعاينة state.view بتبقى 'preview'، فـdraftKey كانت ترجّع
+   'web' — يعني النوع والوجهة بتضيع والمهمة تروح لقناة النشر. المفتاح بيتقفل
+   على الشاشة اللي المعاينة جت منها. */
+function activeKey() {
+  return (state.view === 'preview' && state.pvKey) ? state.pvKey : draftKey();
+}
 /* التابين بيرسموا نفس الـids، فالبحث لازم يكون جوه كارت التاب الظاهر مش في الصفحة كلها */
 function composeRoot() { return q(state.view === 'telegram' ? '#composeBox' : '#composeBoxWeb'); }
 function cq(sel) { var r = composeRoot(); return r ? q(sel, r) : null; }
 function curDraft() {
-  var k = draftKey();
+  var k = activeKey();
   if (!state.draft[k] || typeof state.draft[k] !== 'object') state.draft[k] = { paste: '', dest: '' };
   if (typeof state.draft[k].paste !== 'string') state.draft[k].paste = '';
   if (typeof state.draft[k].dest !== 'string') state.draft[k].dest = '';
   return state.draft[k];
 }
 function saveDraft() { try { localStorage.setItem(DRAFT_LS, JSON.stringify(state.draft)); } catch (e) { } }
-function clearDraft() { state.draft[draftKey()] = { paste: '', dest: '' }; saveDraft(); }
+function clearDraft(key) { state.draft[key || activeKey()] = { paste: '', dest: '' }; saveDraft(); }
 function draftLines() { return curDraft().paste.split('\n').map(function (x) { return x.trim(); }).filter(Boolean); }
 
 function onRange(el) {
@@ -1498,7 +1532,7 @@ function renderParseCard() {
   el.innerHTML = '<div class="card"><div class="card-h"><label>اللي هيتعمل</label><span class="hint">' +
       posts + ' بوست · ' + chans + ' قناة' + (badN ? ' · ' + badN + ' مرفوض' : '') + '</span></div>' +
     '<ul class="rows">' + rows + '</ul>' +
-    (chans ? '<p class="note">القناة بتتسجل في «المصادر الثابتة» — هتلاقيها في شاشة «الطابور» فوق، وبتنزل على وجهتها كل دورة لحد ما توقفها.</p>' : '') +
+    (chans ? '<p class="note">القناة بتتسجل في «المصادر الثابتة» — هتلاقيها في الشاشة الرئيسية، وبتنزل على وجهتها كل دورة لحد ما توقفها.</p>' : '') +
     (badN ? '<p class="note" style="color:#8f2318">السطر المرفوض بيفضل في الخانة ومش بيدخل الطابور.</p>' : '') +
     '</div>';
 }
@@ -1554,21 +1588,51 @@ function renderRun(isTg) {
   var el = q('#runCard');
   if (!el) return;
   if (!isTg || !configured()) { el.innerHTML = ''; return; }
-  var st = runState();
-  var pill = st === 'running'
-    ? '<span class="pill live"><i></i>شغال</span>'
-    : (st === 'stopped' ? '<span class="pill stopped"><i></i>متوقف</span>' : '<span class="pill stopped"><i></i>مستني</span>');
-  var note = st === 'running'
-    ? 'فيه لينك بينزل دلوقتي. الحالة دي متسجلة في الطابور نفسه، مش في الصفحة.'
-    : (st === 'stopped'
-      ? 'الصفحة وقفت تبعت تشغيل جديد. اللي ابتدى بيكمّل لحد ما يخلص.'
-      : (queuedCount() ? queuedCount() + ' لينك مستني التشغيل.' : 'مفيش حاجة مستنية.'));
-  var btn = paused()
-    ? '<button class="stop on" onclick="toggleRun()">تشغيل</button>'
-    : '<button class="stop" onclick="toggleRun()">إيقاف</button>';
-  el.innerHTML = '<div class="card"><div class="run-top">' + pill +
-    '<b>التشغيل</b>' + btn + '</div><p class="note">' + note + '</p></div>';
+  if (!RUNS.loaded) loadRuns();
+  var all = links();
+  var running = all.filter(function (l) { return stateAr(l.state) === 'بينزل'; });
+  var runs = (RUNS.items || []).filter(function (x) { return x && x.status !== 'completed'; });
+  var failed = all.filter(function (l) { return stateAr(l.state) === 'فشل' || stateAr(l.state) === 'محجوب'; }).length;
+  var items = running.map(function (l) {
+    var c = counters(l), dn = destinationName(l);
+    var has = c.total > 0 && c.done != null;
+    return '<div class="run-item" onclick="openDetail(\'' + esc(l.id) + '\')"><b dir="auto">' + esc(shortUrl(l.url)) + '</b>' +
+      '<p class="note" style="margin:0">' + (has ? c.done + ' من ' + c.total : 'بينزل، العدد لسه مش متسجل') + (dn ? ' · ' + esc(destName(dn)) : '') + '</p>' +
+      (has ? '<div class="bar"><i style="width:' + Math.min(100, Math.round(c.done / c.total * 100)) + '%"></i></div>' : '') + '</div>';
+  }).join('') + runs.map(function (x) {
+    return '<div class="run-item"><b>دورة مصادر ' + esc(String(x.run_number || '')) + ': ' + esc(runStatusText(x.status, x.conclusion)) + '</b> ' +
+      '<a href="' + esc(x.html_url || '#') + '" target="_blank" rel="noopener">اللوج</a></div>';
+  }).join('');
+  var title = items ? 'شغال دلوقتي'
+    : state.error ? 'مش قادر أقرا الطابور'
+    : !state.data ? 'بقرا الطابور…'
+    : RUNS.err ? 'الطابور هادي، بس حالة المصادر مش معروفة'
+    : !RUNS.loaded ? 'بقرا دورات المصادر…'
+    : 'مفيش حاجة شغالة';
+  var n = queuedCount();
+  el.innerHTML = '<div class="card"><div class="run-top"><b>' + title + '</b>' +
+    '<button class="stop' + (paused() ? ' on' : '') + '" onclick="toggleRun()">' + (paused() ? 'تشغيل الطابور' : 'إيقاف الطابور') + '</button></div>' +
+    items +
+    (state.error ? '<p class="note" style="color:#8f2318">' + esc(state.error.text || 'خطأ') + '</p><button class="mini" onclick="load(false)">جرّب تاني</button> <button class="mini" onclick="openSetup()">الإعدادات</button>' : '') +
+    (n ? '<p class="note">' + n + ' مستني' + (paused() ? ' (الإرسال موقوف)' : '') + '</p>' : '') +
+    (failed ? '<button class="mini" style="margin-top:8px;color:var(--bad)" onclick="openQueue()">' + failed + ' فشل أو محجوب: راجعهم</button>' : '') +
+    '</div>';
 }
+
+function syncFoot() {
+  var f = q('.foot'), w = q('#pasteWrap');
+  var hide = ['setup', 'search', 'preview', 'filters', 'ledger'].indexOf(state.view) > -1 ||
+    (state.view === 'telegram' && w && !w.open);
+  if (f) f.style.display = hide ? 'none' : '';
+}
+
+/* تحديث حالة الطابور من غير إعادة رسم الصفحة (عشان الكتابة ما تتقطعش) */
+setInterval(async function () {
+  if (document.hidden || state.view !== 'telegram' || !configured() || !state.data) return;
+  if (runState() !== 'running' && !(queuedCount() && !paused())) return;
+  try { state.data = await readQueue(); state.error = null; } catch (e) { state.error = e; }
+  renderRun(true);
+}, 20000);
 
 function renderFoot() {
   var btn = q('#footBtn'), sub = q('#footSub'), add = q('#footAdd');
@@ -1619,11 +1683,11 @@ function renderQueue() {
     return;
   }
   if (!links().length) {
-    box.innerHTML = '<div id="fixedSources"></div>' +
+    box.innerHTML =
       '<div class="card"><div class="card-h"><label>الطابور</label></div>' +
       '<p class="note" style="margin:0">' + (state.missing ? 'ملف الطابور لسه مش موجود في الريبو. أول لينك هيعمله.' : 'الطابور فاضي.') + '</p>' +
-      '<button class="mini pri" style="margin-top:10px" onclick="setTab(\'telegram\')">روح للينكات</button></div>';
-    renderFixedSources();
+      '<button class="mini pri" style="margin-top:10px" onclick="q(\'#pasteWrap\').open=true;setTab(\'telegram\')">روح للينكات</button></div>';
+    
     return;
   }
   var chain = '<div class="chain"><span class="chain-lbl-in">التنفيذ</span>' +
@@ -1662,9 +1726,9 @@ function renderQueue() {
     '</article>';
   }).join('');
 
-  box.innerHTML = '<div id="fixedSources"></div>' + chain + rows +
+  box.innerHTML = chain + rows +
     '<p class="note center">الأرقام دي متسجلة في ملف الطابور نفسه. اللي مش متسجل بيظهر «—» مش صفر.</p>';
-  renderFixedSources();
+  
 }
 
 function renderDetail() {
@@ -1984,14 +2048,14 @@ function openDest(id) {
   var list = destinations();
   var l = links().filter(function (x) { return x.id === destTarget; })[0];
   var current = l ? destinationName(l) : null;
-  q('#destList').innerHTML = list.length ? list.map(function (d) {
+  q('#destSheetList').innerHTML = list.length ? list.map(function (d) {
     return '<li class="dest-row' + (d === current ? ' on' : '') + '" onclick="pickDestRow(this)" data-v="' + esc(d) + '"><span class="rd"></span><div class="row-main"><b>' + esc(d) + '</b></div></li>';
   }).join('') : '<li class="dest-row" style="cursor:default"><div class="row-main"><b>مفيش وجهات متسجلة</b><span class="m">اكتب واحدة جديدة تحت</span></div></li>';
   q('#destInput2').value = current || '';
   q('#destWrap').classList.add('on');
 }
 function pickDestRow(el) {
-  qa('#destList .dest-row').forEach(function (r) { r.classList.remove('on'); });
+  qa('#destSheetList .dest-row').forEach(function (r) { r.classList.remove('on'); });
   el.classList.add('on');
   q('#destInput2').value = el.dataset.v || '';
 }
@@ -2021,7 +2085,7 @@ async function load(showToast) {
   try {
     state.data = await readQueue();
     requestSync();                 // بنطلب من البوت يحدّث وجهاته (مرة كل ٩٠ ثانية)
-    loadRepoDests();
+    await loadRepoDests();         // وبنستناها تتحمّل قبل الرسم عشان القايمة تبان من أول مرة
   } catch (e) {
     state.error = e;
     state.data = null;
@@ -2324,7 +2388,7 @@ async function dispatchPreview(item, scan) {
 
 /* السطر اللي عليه المؤشر جوه خانة اللينكات (0 لو مفيش مؤشر على سطر فيه لينك) */
 function cursorLineIdx() {
-  var ta = q('#pasteBox');
+  var ta = cq('#pasteBox');
   var raw = ta && typeof ta.value === 'string' ? ta.value.split('\n') : [];
   if (!ta || !raw.length) return 0;
   var pos = (typeof ta.selectionStart === 'number') ? ta.selectionStart : 0;
@@ -2350,6 +2414,7 @@ async function runPreviewFor(urls, one) {
 /* معاينة سطر واحد. onlyIdx فاضي = السطر اللي عليه المؤشر. */
 async function startPreview(onlyIdx, noPush) {
   if (!configured()) { openSetup(); return; }
+  state.pvKey = draftKey();        // نفتكر الشاشة قبل ما state.view تتغيّر
   var all = draftLines();
   if (!all.length) { toast('مفيش لينكات في الصندوق'); return; }
   var badP = all.map(parseLink).filter(function (p) { return p.kind === 'invalid'; });
@@ -2382,6 +2447,7 @@ async function previewUrl(url) {
   if (!configured()) { openSetup(); return; }
   if (!url) { toast('اللينك مش موجود'); return; }
   pushNav();
+  state.pvKey = null;              // جاي من الطابور مش من خانة — مفيش نوع/وجهة تتحفظ
   state.view = 'preview';
   await runPreviewFor([url], null);
 }
@@ -2705,7 +2771,7 @@ function renderPreview() {
       return '<p class="srcline">فيديو: ' + esc(vn) + ' · ' + esc(meta.join(' · ')) + '</p>';
     }).join('');
     return '<div class="card">' +
-      '<div class="job-top"><span class="tico">' + typeIcon(idx === 0 ? state.types.web[0] : state.types.web[0]) + '</span>' +
+      '<div class="job-top"><span class="tico">' + typeIcon((state.types[activeKey()] || [])[0] || 'video') + '</span>' +
         '<div class="job-main"><b>' + esc(shortUrl(it.url)) + '</b><span class="url">' + esc(it.url) + '</span></div>' +
         '<span class="st ' + cls + '">' + stateTxt + '</span></div>' +
       '<p class="srcline" id="pvScan' + idx + '">' + esc(pvScanLine(it)) + '</p>' +
@@ -2749,7 +2815,7 @@ async function approvePreview() {
   // لينك بيعدّ كل حاجة لسه مسموح يدخل الطابور بأرقامه التقريبية لو حب
   var ready = P.items.filter(function (it) { return it.state === 'done' || (it.scan === 'all' && it.prevCounts); });
   if (!ready.length) { toast('مفيش معاينة جاهزة'); return; }
-  var type = state.types[draftKey()][0] || null;
+  var type = state.types[activeKey()][0] || null;
   var dest = (curDraft().dest || '').trim();
   busy(true);
   var addedIds = [], dup = 0;
@@ -2786,7 +2852,7 @@ async function approvePreview() {
       }
     }
     if (dest) rememberDest(dest);
-    clearDraft();
+    clearDraft(state.pvKey || activeKey());   // v180: المسودة اللي المعاينة جت منها، مش مسودة المواقع
     await load(false);
     stopPreviewTimers();
     pushNav();
@@ -2834,6 +2900,7 @@ function boot() {
   // v20261230d: لينك مباشر للإعداد — ?setup=1 بيفتح شاشة التوكن على طول
   try { if (new URLSearchParams(location.search).get('setup') === '1') { state.view = 'setup'; render(); return; } } catch (e) { }
   if (!configured()) { state.view = 'setup'; render(); return; }
+  if (((state.draft.telegram || {}).paste || '').trim()) q('#pasteWrap').open = true;
   load(false);
 }
 
