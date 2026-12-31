@@ -1893,7 +1893,7 @@ async function addSourcesFrom(parsed, type, dest) {
   return { added: added.length, dup: dup };
 }
 
-var PAGE_VER = 'v5s';
+var PAGE_VER = 'v5u';
 /* v3m: تنزيل كل ملفات الريبو — بيتبني في المتصفح من شجرة الريبو
    (الطريقة القديمة كانت بتحوّل لسيرفر تاني مش بيسمح للمتصفح، فكانت بتفشل دايمًا) */
 var CRC_TBL = (function () {
@@ -2226,8 +2226,15 @@ function accountFromError(err, url) {
   return { handle: m[1], platform: plat, url: profileUrl(plat, m[1]) };
 }
 function accountBtnHtml(url, err, target) {
-  var a = accountFromError(err, url) || profileOf(url);
-  if (!a) return '';
+  // زرار «نزّل الحساب كله» يظهر بس لما اللينك نفسه حساب (فيه @اسم).
+  // قبل كده كنا بنستنتج الحساب من نص الخطأ، فلينك فيديو فشل كان بيعرض
+  // «نزّل الحساب كله» — وده مش اللي هو عايزه.
+  var a = profileOf(url);
+  if (!a) {
+    var guess = accountFromError(err, url);
+    if (guess) return '<p class="note" style="margin:8px 0 0">الخطأ بيقول إن اللينك وصّل لحساب <bdi dir="ltr">@' + esc(guess.handle) + '</bdi> مش لفيديو. افتح الفيديو في تيك توك، دوس «مشاركة» ← «نسخ الرابط»، والصق اللينك الصح.</p>';
+    return '';
+  }
   return '<button class="btn sm" style="margin-top:8px" onclick="downloadBulk(\'' + jsq(a.url) + '\',\'' + jsq(target || '') + '\')">' +
       'نزّل الحساب (@' + esc(a.handle) + ') كله وابعته</button>' +
     '<p class="note" style="margin:6px 0 0">تشغيل واحد: بيسرد الحساب، وبعدين بينزّل كل فيديو ويبعته على الوجهة فورًا' +
@@ -2455,7 +2462,6 @@ function renderCompose() {
       '<p class="srcline" id="typeHint" style="margin:6px 0 0"></p>' +
     '</div>' +
     '<div id="parseCard"></div>' +
-    '<div class="card">' + chLinkBoxHtml() + '</div>' +
     '<div class="card"><div class="card-h"><label>نوع الملفات</label><span class="hint">اختار نوع أو أكتر — كل نوع بيبقى مهمة لوحده</span></div>' +
       '<div class="chips" id="chipsRow">' + chips + '</div></div>' +
     // «المدى» مالهاش معنى في تبويب المواقع (مفيش ترتيب بوستات) — بتظهر في تليجرام بس
@@ -2469,6 +2475,7 @@ function renderCompose() {
       '<button class="mini pri" onclick="openDest(null,\'draft\')">اختار من الليستة (' + ((dests || []).length) + ')</button></div>' + destField + '</div>' +
     (d.dest ? '<div class="card"><div class="card-h"><label>تعليق الوجهة</label><span class="hint">اللي هينزل مع كل بوست</span></div>' + captionEditorHtml(d.dest) + '</div>' : '') +
     '<div class="card">' + capsScreenHtml() + '</div>' +
+    '<div class="card">' + chLinkBoxHtml() + '</div>' +
     sourcesHtml;
 
   renderRun(isTg);
@@ -2497,24 +2504,29 @@ function channelLinkOf(u) {
   if (m) return { link: 'https://t.me/' + m[1], kind: 'قناة عامة', note: '' };
   return null;
 }
-function chLinkBoxHtml() {
-  return '<details class="iss" open style="margin-top:0"><summary style="cursor:pointer;font-weight:700">رابط بوست ← رابط قناة</summary>' +
-    '<label class="fld" style="margin-top:8px"><span>الصق رابط البوست</span>' +
-    '<input id="chLinkIn" dir="ltr" placeholder="https://t.me/c/3776927628/5590 أو @name" oninput="renderChLink()"></label>' +
-    '<div id="chLinkOut"></div></details>';
-}
-function renderChLink() {
-  var el = cq('#chLinkOut');
-  if (!el) return;
-  var v = (cq('#chLinkIn') || {}).value || '';
-  if (!v.trim()) { el.innerHTML = ''; return; }
-  var r = channelLinkOf(v);
-  if (!r) { el.innerHTML = '<p class="note" style="color:var(--bad);margin:6px 0 0">مش عارف أطلّع قناة من اللينك ده. الصق رابط بوست من تليجرام.</p>'; return; }
-  el.innerHTML = '<p class="note" style="margin:6px 0 0">' + esc(r.kind) + '</p>' +
-    '<div class="paste-foot" style="margin-top:4px"><span class="cnt" dir="ltr" style="font-size:14px">' + esc(r.link) + '</span>' +
+function chLinkOutHtml(v) {
+  var t = String(v || '').trim();
+  if (!t) return '';
+  var r = channelLinkOf(t);
+  if (!r) return '<p class="note" style="color:var(--bad);margin:6px 0 0">مش عارف أطلّع قناة من اللينك ده. الصق رابط بوست من تليجرام.</p>';
+  return '<p class="note" style="margin:6px 0 0">' + esc(r.kind) + '</p>' +
+    '<div class="paste-foot" style="margin-top:4px"><span class="cnt" dir="ltr" style="font-size:15px;font-weight:700">' + esc(r.link) + '</span>' +
     '<button class="mini pri" onclick="copyChLink()">انسخ</button></div>' +
     (r.note ? '<p class="note" style="margin:6px 0 0">' + esc(r.note) + '</p>' : '');
 }
+function chLinkBoxHtml() {
+  var v = String((state.chLink || {}).v || '');
+  return '<details class="iss" open style="margin-top:0"><summary style="cursor:pointer;font-weight:700">رابط بوست ← رابط قناة</summary>' +
+    '<label class="fld" style="margin-top:8px"><span>الصق رابط البوست</span>' +
+    '<input id="chLinkIn" dir="ltr" value="' + esc(v) + '" placeholder="https://t.me/c/3776927628/5590 أو @name" oninput="onChLink(this.value)"></label>' +
+    '<div id="chLinkOut">' + chLinkOutHtml(v) + '</div></details>';
+}
+function onChLink(v) {
+  state.chLink = { v: String(v || '') };
+  var el = cq('#chLinkOut');
+  if (el) el.innerHTML = chLinkOutHtml(v);   // بنحدّث النتيجة بس، الخانة ما تتبنيش تاني
+}
+function renderChLink() { var el = cq('#chLinkIn'); onChLink(el ? el.value : ''); }
 async function copyChLink() {
   var v = (cq('#chLinkIn') || {}).value || '';
   var r = channelLinkOf(v);
