@@ -1959,7 +1959,7 @@ async function addSourcesFrom(parsed, type, dest) {
   return { added: added.length, dup: dup };
 }
 
-var PAGE_VER = 'v6c';
+var PAGE_VER = 'v6d';
 /* v3m: تنزيل كل ملفات الريبو — بيتبني في المتصفح من شجرة الريبو
    (الطريقة القديمة كانت بتحوّل لسيرفر تاني مش بيسمح للمتصفح، فكانت بتفشل دايمًا) */
 var CRC_TBL = (function () {
@@ -3007,6 +3007,15 @@ function renderQueue() {
         '<span class="st ' + stateClass(l.state) + '">' + esc(stateLabel(l)) + '</span>' +
         (noLedKeys[urlKeyOf(l.url)] ? '<span class="qtype" style="color:var(--bad)">مش مسجّل</span>' : '') + '</summary>' +
       '<div class="qbody">' +
+      // تفاصيل البوست المصدر (إكس مثلًا): الحساب · التاريخ · لينك البوست · الكابشن
+      ((l.meta && (l.meta.account || l.meta.post_url || l.meta.caption || l.meta.date))
+        ? '<div class="xmeta">' +
+            (l.meta.account ? '<span class="qtype">𝕏 ' + esc(l.meta.account) + '</span>' : '') +
+            (l.meta.date ? '<span class="xdate">' + esc(l.meta.date) + '</span>' : '') +
+            (l.meta.post_url ? '<a class="run-link" href="' + esc(l.meta.post_url) + '" target="_blank" rel="noopener">البوست الأصلي</a>' : '') +
+            '<div class="xcap">' + (l.meta.caption ? esc(l.meta.caption) : '<span class="note" style="margin:0">بدون كابشن</span>') + '</div>' +
+          '</div>'
+        : '') +
       '<div class="meta"><span class="u">' + esc(l.url || '') + '</span><i>·</i><span>الوجهة: ' + esc(destText(l.destination)) + '</span><i>·</i><span>' + fmtSize(l.size_bytes) + '</span><i>·</i><span>' + esc(l.executor || 'المنفّذ لسه') + '</span>' +
         (l.run_url ? '<i>·</i><a class="run-link" href="' + esc(l.run_url) + '" target="_blank" rel="noopener">التشغيل</a>' : '') + '</div>' +
       (failed ? '' :
