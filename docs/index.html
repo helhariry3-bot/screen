@@ -325,6 +325,21 @@ summary{cursor:pointer;min-height:48px;display:flex;align-items:center;font-weig
 .qfl b{font-size:13px}
 .qfl.on{background:#1d4ed8;border-color:#1d4ed8;color:#fff}
 .qfl.on b{color:#fff}
+
+/* v5za: قسم التشغيل والحصة */
+.ops-list{margin-top:4px}
+.ops-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid rgba(0,0,0,.07)}
+.ops-row:last-child{border-bottom:0}
+.ops-name{font-size:14px;font-weight:600;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.ops-chip{font-size:11px;padding:1px 7px;border-radius:9px;font-weight:500}
+.ops-chip.on{background:#e4f4e6;color:#1d6b2c}
+.ops-chip.off{background:#f7e3e0;color:#8f2318}
+.ops-cron{font-family:monospace;font-size:11px;color:#666;direction:ltr}
+.ops-acts{display:flex;gap:6px}
+.ops-diff{margin-top:8px;border:1px solid rgba(0,0,0,.09);border-radius:10px;padding:8px}
+.ops-file{font-size:12px;font-weight:600;margin-bottom:4px}
+.ops-old{font-family:monospace;font-size:12px;direction:ltr;color:#8f2318}
+.ops-new{font-family:monospace;font-size:12px;direction:ltr;color:#1d6b2c}
 </style>
 </head>
 <body>
@@ -448,7 +463,7 @@ summary{cursor:pointer;min-height:48px;display:flex;align-items:center;font-weig
 
   <div class="toast" id="toast"></div>
 </div>
-<script src="app.js?v=v5z"></script>
+<script src="app.js?v=v5za"></script>
 </body>
 </html>
 
