@@ -1822,7 +1822,7 @@ async function addSourcesFrom(parsed, type, dest) {
   return { added: added.length, dup: dup };
 }
 
-var PAGE_VER = 'v5h';
+var PAGE_VER = 'v5i';
 /* v3m: تنزيل كل ملفات الريبو — بيتبني في المتصفح من شجرة الريبو
    (الطريقة القديمة كانت بتحوّل لسيرفر تاني مش بيسمح للمتصفح، فكانت بتفشل دايمًا) */
 var CRC_TBL = (function () {
@@ -2109,7 +2109,7 @@ function dupInfo(p) {
   return null;
 }
 
-/* كارت «اللي هيتعمل»: كل سطر ونوعه والسبب لو اترفض — قبل أي طلب للسيرفر */
+/* كارت «اللي هيحصل»: كل سطر ونوعه والسبب لو اترفض — قبل أي طلب للسيرفر */
 /* ---------- لينك بيوصّل لحساب مش فيديو: نعرّفه ونعرض نزّل الحساب ---------- */
 function profileOf(u) {
   var s = String(u || '').trim();
@@ -2145,15 +2145,81 @@ function accountFromError(err, url) {
 function accountBtnHtml(url, err, target) {
   var a = accountFromError(err, url) || profileOf(url);
   if (!a) return '';
-  return '<button class="btn sm" style="margin-top:8px" onclick="downloadAccount(\'' + esc(a.url) + '\',\'' + esc(target || '') + '\')">' +
-      'نزّل الحساب (@' + esc(a.handle) + ') كله</button>' +
-    '<p class="note" style="margin:6px 0 0">هيقرا حساب <bdi dir="ltr">@' + esc(a.handle) + '</bdi> ويضيف فيديوهاته للطابور' +
-    (target ? ' على نفس الوجهة' : '') + ' — الخطوة دي بتحسب بس، التنزيل بعد كده على الطابور.</p>' +
-    (a.platform === 'tiktok'
-      ? '<p class="note" style="margin:6px 0 0;color:#8f2318">تيك توك بترفض السيرفر دلوقتي (اتجرب ٣١ ديسمبر): سرد الحساب بيرجع فاضي. المراجعة دي غالبًا هتفشل، وهقولك النتيجة لما ترجع.</p>'
+  return '<button class="btn sm" style="margin-top:8px" onclick="downloadBulk(\'' + esc(a.url) + '\',\'' + esc(target || '') + '\')">' +
+      'نزّل الحساب (@' + esc(a.handle) + ') كله وابعته</button>' +
+    '<p class="note" style="margin:6px 0 0">تشغيل واحد: بيسرد الحساب، وبعدين بينزّل كل فيديو ويبعته على الوجهة فورًا' +
+    (target ? ' (' + esc(destName(target)) + ')' : ' (الوجهة الأساسية)') +
+    '، بفاصل ٥–١٥ ثانية بين فيديو والتاني. اللي اتنشر قبل كده بيتخطى.</p>' +
+    '<button class="btn sm ghost" style="margin-top:8px" onclick="downloadAccount(\'' + esc(a.url) + '\',\'' + esc(target || '') + '\')">' +
+      'أو ضيفهم للطابور بس (@' + esc(a.handle) + ')</button>' +
+    '<p class="note" style="margin:6px 0 0">الطابور بيمشي مهمة واحدة في كل تشغيل — أبطأ، بس بيديك سيطرة على كل فيديو.</p>' +
+    (BULK.last && BULK.last.state && !/^(done|done_with_failures|stopped|failed)$/.test(String(BULK.last.state))
+      ? '<p class="note" style="margin:6px 0 0;color:#0e5f8a">شغال دلوقتي: ' + esc(String(BULK.last.done || 0)) + ' من ' + esc(String(BULK.last.total || 0)) + '</p>'
       : '');
 }
 var ACCT = { at: 0, before: null, url: '', busy: false, done: false };
+var BULK = { at: 0, url: '', busy: false, done: false, last: null };
+async function bulkStatus() {
+  try {
+    var r = await fetch(cfg.api + '/repos/' + cfg.repo + '/contents/bulk-status.json?ref=' + encodeURIComponent(cfg.branch), { headers: ghHeaders(), cache: 'no-store' });
+    if (!r.ok) return null;
+    var b = await r.json();
+    if (!b || !b.content) return null;
+    var bin = atob(String(b.content).replace(/\s/g, ''));
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return JSON.parse(new TextDecoder('utf-8').decode(bytes));
+  } catch (e) { return null; }
+}
+async function pollBulk() {
+  if (!BULK.at || BULK.busy || BULK.done) return;
+  BULK.busy = true;
+  try {
+    var st = await bulkStatus();
+    if (st && st.updated_at && new Date(st.updated_at).getTime() >= BULK.at - 600000) {
+      BULK.last = st;
+      if (/^(done|done_with_failures|stopped|failed)$/.test(String(st.state || ''))) {
+        BULK.done = true;
+        await load(false);
+        toast('خلص: ' + (st.done || 0) + ' اتنشر · ' + (st.failed || 0) + ' فشل · ' + (st.skipped || 0) + ' اتخطى من ' + (st.total || 0));
+        return;
+      }
+      await load(false);
+      toast('شغال: ' + (st.done || 0) + ' من ' + (st.total || 0));
+      setTimeout(pollBulk, 20000);
+      return;
+    }
+    var r = await fetch(cfg.api + '/repos/' + cfg.repo + '/actions/workflows/bulk.yml/runs?per_page=1&branch=' + encodeURIComponent(cfg.branch), { headers: ghHeaders(), cache: 'no-store' });
+    var body = await r.json().catch(function () { return null; });
+    var run = body && body.workflow_runs && body.workflow_runs[0];
+    if (run && run.status === 'completed') {
+      BULK.done = true;
+      await load(false);
+      toast(run.conclusion === 'success' ? 'التشغيل خلص — شوف السجل' : 'التشغيل خلص وفيه فشل — التفاصيل في صفحة التشغيل');
+      return;
+    }
+    setTimeout(pollBulk, 20000);
+  } catch (e) { /* المتابعة مش حرجة */ }
+  finally { BULK.busy = false; }
+}
+async function downloadBulk(profUrl, target) {
+  if (!configured()) { openSetup(); return; }
+  busy(true);
+  try {
+    var r = await fetch(cfg.api + '/repos/' + cfg.repo + '/actions/workflows/bulk.yml/dispatches', {
+      method: 'POST',
+      headers: Object.assign({ 'Content-Type': 'application/json' }, ghHeaders()),
+      body: JSON.stringify({ ref: cfg.branch, inputs: { link: profUrl, target: String(target || ''), max: '0', quality: 'best', gap: '5-15', session: 'auto' } })
+    });
+    if (r.status === 404) throw { text: 'ملف bulk.yml مش في الريبو — ارفعه الأول' };
+    if (!(r.status === 204 || r.ok)) throw ghError(r, await r.json().catch(function () { return null; }));
+    BULK.at = Date.now(); BULK.url = profUrl; BULK.done = false; BULK.last = null;
+    toast('التشغيل اتبعت — بينزّل الحساب كله ويبعته في نفس التشغيل');
+    setTimeout(pollBulk, 20000);
+  } catch (e) {
+    toast((e && e.text) || 'التشغيل مشتغلش');
+  } finally { busy(false); }
+}
 async function pollAccount() {
   if (!ACCT.at || ACCT.busy || ACCT.done) return;
   ACCT.busy = true;
@@ -2208,7 +2274,7 @@ function renderParseCard() {
   var dest = (curDraft().dest || '').trim();
   var destTxt = dest ? destName(dest) : 'الوجهة الأساسية';
   if (!list.length) {
-    el.innerHTML = '<div class="card"><div class="card-h"><label>اللي هيتعمل</label><span class="hint">لسه مفيش لينكات</span></div>' +
+    el.innerHTML = '<div class="card"><div class="card-h"><label>اللي هيحصل في اللينكات دي</label><span class="hint">لسه مفيش لينكات</span></div>' +
       '<p class="note" style="margin:0">' + (isTg
         ? 'الصق بوست (t.me/اسم/رقم) أو قناة (t.me/اسم). البوست بيتعمل مرة واحدة، والقناة بتتسجل مصدر ثابت بينسخ منها من ورا لقدام.'
         : 'الصق لينك أي موقع (فيديو، صور، ملف). اللينك بيتعمل مرة واحدة على الوجهة اللي تحت.') + '</p></div>';
@@ -2245,9 +2311,11 @@ function renderParseCard() {
   var chans = list.filter(function (p) { return p.kind === 'channel'; }).length;
   var badN = list.filter(function (p) { return p.kind === 'invalid'; }).length;
   var posts = list.length - chans - badN;
-  el.innerHTML = '<div class="card"><div class="card-h"><label>اللي هيتعمل</label><span class="hint">' +
+  el.innerHTML = '<div class="card"><div class="card-h"><label>اللي هيحصل في اللينكات دي</label><span class="hint">' +
       posts + ' بوست · ' + chans + ' قناة' + (badN ? ' · ' + badN + ' مرفوض' : '') + '</span></div>' +
+    '<p class="note" style="margin:0 0 8px">كل سطر هنا بيبقى مهمة في الطابور. الطابور بينزّل الفيديو ويبعته على الوجهة المكتوبة جنبه. مفيش حاجة بتتنزّل قبل ما تدوس «أضف للطابور» تحت.</p>' +
     '<ul class="rows">' + rows + '</ul>' +
+    '<button class="btn sm ghost" style="margin-top:8px" onclick="setTab(\'queue\')">افتح الطابور وشوف المهام</button>' +
     (chans ? '<p class="note">القناة بتتسجل في «المصادر الثابتة» — هتلاقيها في الشاشة الرئيسية، وبتنزل على وجهتها كل دورة لحد ما توقفها.</p>' : '') +
     (badN ? '<p class="note" style="color:#8f2318">السطر المرفوض بيفضل في الخانة ومش بيدخل الطابور.</p>' : '') +
     '</div>';
@@ -2883,7 +2951,7 @@ async function addLinks() {
     if (srcAdded) msg.push(srcAdded + (srcAdded === 1 ? ' قناة اتسجلت مصدر ثابت' : ' قنوات اتسجلوا مصادر ثابتة'));
     if (srcDup) msg.push(srcDup + ' مصدر كان متسجل');
     if (dup) msg.push(dup + ' بوست كان موجود');
-    if (bad.length) msg.push(bad.length + ' سطر مرفوض — السبب في كارت «اللي هيتعمل»');
+    if (bad.length) msg.push(bad.length + ' سطر مرفوض — السبب في كارت «اللي هيحصل»');
     toast(msg.length ? msg.join(' · ') : 'مفيش حاجة اتضافت');
   } catch (e) {
     state.error = e; render(); toast(e.text || 'حصل خطأ');
