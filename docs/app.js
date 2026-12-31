@@ -329,9 +329,27 @@ var DEST_NAMES = {
   '-1005678284638': 'أرشيف النسخ',
   '-1006087976536': 'طلبات النسخ'
 };
+function destOverrides() {
+  try { return JSON.parse(localStorage.getItem('tgcopy.destnames') || '{}') || {}; } catch (e) { return {}; }
+}
 function destName(t) {
   var k = String(t || '');
-  return DEST_NAMES[k] || k || '؟';
+  var ov = destOverrides();
+  return ov[k] || DEST_NAMES[k] || k || '؟';
+}
+function renameDest(id) {
+  if (!id) return;
+  var cur = destName(id);
+  var n = window.prompt('اسم الوجهة الصح زي ما هو في تليجرام:', cur);
+  if (n == null) return;
+  n = String(n).trim();
+  if (!n || n === cur) return;
+  var m = destOverrides();
+  m[String(id)] = n;
+  try { localStorage.setItem('tgcopy.destnames', JSON.stringify(m)); } catch (e) { }
+  DEST_NAMES[String(id)] = n;
+  renderCompose(); try { renderFixedSources(); } catch (e) { }
+  toast('اسم الوجهة بقى: ' + n);
 }
 
 async function loadFilters(force) {
@@ -810,14 +828,14 @@ function destinationName(l) {
 function render() {
   var vb = q('#verBadge');
   if (vb) vb.textContent = PAGE_VER;
-  q('#hdrTitle').firstChild.nodeValue = (state.view === 'queue' ? 'الطابور'
+  q('#hdrTitle').textContent = (state.view === 'queue' ? 'الطابور'
     : state.view === 'detail' ? 'تفاصيل اللينك'
     : state.view === 'setup' ? 'الإعداد'
     : state.view === 'search' ? 'بحث صور'
     : state.view === 'filters' ? 'الفلاتر'
     : state.view === 'ledger' ? 'السجل'
     : state.view === 'preview' ? (state.pvDetail != null ? 'تفاصيل' : 'معاينة')
-    : state.view === 'sites' ? 'مواقع' : 'الرئيسية') + ' ';
+    : state.view === 'sites' ? 'مواقع' : 'الرئيسية');
   var sub = '';
   if (state.view === 'queue') {
     var rs = runState();
@@ -1804,7 +1822,7 @@ async function addSourcesFrom(parsed, type, dest) {
   return { added: added.length, dup: dup };
 }
 
-var PAGE_VER = 'v5f';
+var PAGE_VER = 'v5h';
 /* v3m: تنزيل كل ملفات الريبو — بيتبني في المتصفح من شجرة الريبو
    (الطريقة القديمة كانت بتحوّل لسيرفر تاني مش بيسمح للمتصفح، فكانت بتفشل دايمًا) */
 var CRC_TBL = (function () {
@@ -2245,7 +2263,8 @@ function renderCompose() {
   var destOpts = destOptionsHtml();
   var destChips = (dests || []).map(function (id) {
     var on = String(d.dest || '') === String(id);
-    return '<button class="chip' + (on ? ' on' : '') + '" onclick="pickDest(\'' + esc(String(id)) + '\')">' + esc(destName(id)) + '</button>';
+    return '<button class="chip' + (on ? ' on' : '') + '" onclick="pickDest(\'' + esc(String(id)) + '\')">' + esc(destName(id)) + '</button>' +
+      (on ? '<button class="mini" style="margin:0 0 0 4px" title="صحّح الاسم" onclick="renameDest(\'' + esc(String(id)) + '\')">✎</button>' : '');
   }).join('');
   var destField = (destChips ? '<div class="chips" style="flex-wrap:wrap;gap:6px;margin-bottom:8px">' + destChips + '</div>' : '') +
     '<label class="fld"><span>أو اكتب وجهة تانية</span>' +
@@ -2274,6 +2293,7 @@ function renderCompose() {
       '</div>' +
       '<p class="note" style="margin:6px 0 0">سيبتها فاضية = الكل. حطّيت رقم واحد بس = من الرقم ده لآخره.</p></div>' : '') +
     '<div class="card"><div class="card-h"><label>الوجهة</label></div>' + destField + '</div>' +
+    (d.dest ? '<div class="card"><div class="card-h"><label>تعليق الوجهة</label><span class="hint">اللي هينزل مع كل بوست</span></div>' + captionEditorHtml(d.dest) + '</div>' : '') +
     sourcesHtml;
 
   renderRun(isTg);
@@ -2286,6 +2306,45 @@ function renderCompose() {
     q('#pasteCount').textContent = n + (n === 1 ? ' لينك' : ' لينكات');
     renderFoot();
   });
+}
+
+var CMP_CAP = { mode: 'c', dest: '' };
+function captionEditorHtml(dest) {
+  var k = resolveDestName(dest || '');
+  if (!k) return '';
+  var c = captionFor(k, {});
+  if (CMP_CAP.dest !== k) { CMP_CAP.dest = k; CMP_CAP.mode = (c.mode === 'n' && !c.text) ? 'n' : 'c'; }
+  var mode = CMP_CAP.mode;
+  return '<div class="chips" style="margin:0 0 8px">' +
+      '<button class="chip' + (mode !== 'n' ? ' on' : '') + '" onclick="setCmpCapMode(\'c\')">تعليقي</button>' +
+      '<button class="chip' + (mode === 'n' ? ' on' : '') + '" onclick="setCmpCapMode(\'n\')">بدون نص</button>' +
+    '</div>' +
+    '<textarea id="cmpCap" dir="auto" style="min-height:92px" placeholder="التعليق اللي هينزل مع كل بوست على ' + esc(destName(k)) + '">' + esc(c.text || '') + '</textarea>' +
+    '<div class="paste-foot" style="margin-top:6px"><span class="cnt">' + esc(destName(k)) + '</span>' +
+      '<button class="mini pri" onclick="saveCmpCap()">حفظ التعليق</button></div>';
+}
+function setCmpCapMode(m) {
+  CMP_CAP.mode = m;
+  var d = curDraft();
+  renderCompose();
+  var el = q('#cmpCap'); if (el) { el.focus(); }
+  if (m === 'n') { var t = q('#cmpCap'); if (t) t.value = ''; }
+  void d;
+}
+async function saveCmpCap() {
+  var dest = resolveDestName((curDraft().dest || ''));
+  var el = q('#cmpCap');
+  if (!dest) { toast('اختار الوجهة الأول'); return; }
+  var text = el ? el.value.trim() : '';
+  // نص مكتوب = «تعليقي» حتى لو الوضع كان «بدون نص» (زي شيت المصدر)
+  var mode = text ? 'c' : 'n';
+  busy(true);
+  try {
+    await writeCaps(dest, mode, text);
+    toast('تعليق ' + destName(dest) + ' اتحفظ');
+    renderParseCard();
+  } catch (e) { toast((e && e.text) || 'التعليق مش اتحفظ'); }
+  finally { busy(false); }
 }
 
 function issuesBlock(failed, ledgerBad) {
