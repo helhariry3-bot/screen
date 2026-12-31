@@ -164,6 +164,19 @@ function urlKeyOf(u) {
   if (m) return 'tt:' + m[1];
   return 'url:' + s.split('?')[0].split('#')[0].replace(/\/+$/, '').toLowerCase();
 }
+/* نفس اللينك مكتوب بشكلين — بـhttps:// ومن غيرها، أو بـwww. — لازم يتطابق.
+   السيرفر بيخزّن اللينك زي ما المستخدم كتبه، فالمقارنة الخام على نص اللينك
+   كانت بتخلّي نفس البوست يتضاف مرتين، وبتخلّي اللي اترفع يتقال عليه «مش مسجّل». */
+function normUrlKey(u) {
+  var k = String(u == null ? '' : u).trim().split('?')[0].split('#')[0].replace(/\/+$/, '').toLowerCase();
+  return k.replace(/^[a-z][a-z0-9+.-]*:\/\//, '').replace(/^www\./, '');
+}
+function sameUrl(a, b) {
+  if (!a || !b) return false;
+  if (urlKeyOf(a) === urlKeyOf(b)) return true;
+  return normUrlKey(a) === normUrlKey(b);
+}
+
 function rowLabel(u) {
   var s = String(u || '');
   var m = s.match(/t\.me\/(?:c\/)?[^\/]+\/(\d+)/);
@@ -606,7 +619,9 @@ async function loadLedger(force) {
 function ledgerDoneKeys() {
   var m = {};
   ((LEDGER.data && LEDGER.data.entries) || []).forEach(function (e) {
-    if (e.state === 'done') m[urlKeyOf(e.url)] = 1;
+    if (e.state !== 'done') return;
+    m[urlKeyOf(e.url)] = 1;
+    m[normUrlKey(e.url)] = 1;      // نفس اللينك بشكل تاني (بـhttps:// أو بـwww)
   });
   return m;
 }
@@ -614,7 +629,7 @@ function doneNoLedger() {
   if (!LEDGER.loaded || !LEDGER.data) return [];
   var m = ledgerDoneKeys();
   return links().filter(function (l) {
-    return stateAr(l.state) === 'اترفع' && !m[urlKeyOf(l.url)];
+    return stateAr(l.state) === 'اترفع' && !m[urlKeyOf(l.url)] && !m[normUrlKey(l.url)];
   });
 }
 function ledgerNoMedia(e) { return /مش فيها ملف|مفيهوش حاجة/.test(String((e && e.detail) || '')); }
@@ -1222,7 +1237,7 @@ function liveCounts(x) {
       if (!last || String(l.updated_at || '') > last) last = l.updated_at || null;
     }
     else if (st === 'فشل' || st === 'محجوب') failed++;
-    else if (st === 'مستني' || st === 'بيتنزل') queued++;
+    else if (st === 'مستني' || st === 'بينزل') queued++;
   });
   return { done: done, failed: failed, queued: queued, last: last, other: other, otherN: otherN };
 }
@@ -1961,7 +1976,7 @@ async function addSourcesFrom(parsed, type, dest) {
   return { added: added.length, dup: dup };
 }
 
-var PAGE_VER = 'v6e';
+var PAGE_VER = 'v6f';
 /* v3m: تنزيل كل ملفات الريبو — بيتبني في المتصفح من شجرة الريبو
    (الطريقة القديمة كانت بتحوّل لسيرفر تاني مش بيسمح للمتصفح، فكانت بتفشل دايمًا) */
 var CRC_TBL = (function () {
@@ -2246,8 +2261,8 @@ function dupInfo(p) {
     return null;
   }
   if (p.kind !== 'post') return null;
-  var key = urlKeyOf(postUrlOf(p));
-  var q = links().filter(function (l) { return urlKeyOf(l.url) === key; })[0];
+  var key = postUrlOf(p);
+  var q = links().filter(function (l) { return sameUrl(l.url, key); })[0];
   if (q) {
     var st = stateAr(q.state);
     if (st === 'اترفع') return { kind: 'led', text: 'اللينك ده اتنزّل قبل كده ✓' };
@@ -2255,7 +2270,7 @@ function dupInfo(p) {
     if (st === 'محجوب') return { kind: 'q', text: 'اللينك ده محجوب قبل كده — مش هينزل' };
     return { kind: 'q', text: 'اللينك ده لسه في الطابور — حالته: ' + st };
   }
-  var ent = ((LEDGER.data && LEDGER.data.entries) || []).filter(function (e) { return urlKeyOf(e.url) === key; })[0];
+  var ent = ((LEDGER.data && LEDGER.data.entries) || []).filter(function (e) { return sameUrl(e.url, key); })[0];
   if (ent) {
     return { kind: 'led', text: ent.state === 'done' ? 'اللينك ده اتنزّل قبل كده ✓' : 'اللينك ده فشل قبل كده — لو دخل تاني هيتعاد' };
   }
@@ -2971,7 +2986,7 @@ function renderQueue() {
   });
   var lim = num(state.qLimit) || 40;
   var shown = pool.slice(0, lim);
-  var waitN = allL.filter(function (l) { var a = stateAr(l.state); return a === 'مستني' || a === 'بيتنزل'; }).length;
+  var waitN = allL.filter(function (l) { var a = stateAr(l.state); return a === 'مستني' || a === 'بينزل'; }).length;
   var doneN = allL.filter(function (l) { return stateAr(l.state) === 'اترفع'; }).length;
   var byDest = {};
   allL.forEach(function (l) {
@@ -3248,7 +3263,7 @@ async function addLinks() {
           typeList.forEach(function (ty) {
             var exists = doc.jobs.some(function (j) {
               var jd = (j.detail && typeof j.detail === 'object') ? j.detail : {};
-              return j.url === u && (j.target || jd.destination || 'me') === (dest || 'me')
+              return sameUrl(j.url, u) && (j.target || jd.destination || 'me') === (dest || 'me')
                 && (j.type || null) === (ty || null) && j.state !== 'failed';
             });
             if (exists) { dup++; return; }
@@ -3344,7 +3359,7 @@ async function act(id, action, extra) {
   if (!configured()) { openSetup(); return; }
   if (action === 'remove') {
     var cur = links().filter(function (l) { return l.id === id; })[0];
-    if (cur && stateAr(cur.state) === 'بيتنزل') {
+    if (cur && stateAr(cur.state) === 'بينزل') {
       toast('اللينك بيتنزل دلوقتي. استنى يخلص أو اقفله من الـ Actions الأول.');
       return;
     }
@@ -3693,7 +3708,7 @@ async function addImageJob(url, provider) {
       var seq = isNum(doc.seq) ? doc.seq : 0;
       var exists = doc.jobs.some(function (j) {
         var d = (j.detail && typeof j.detail === 'object') ? j.detail : {};
-        return j.url === url && (j.target || d.destination || 'me') === 'me' && j.state !== 'failed';
+        return sameUrl(j.url, url) && (j.target || d.destination || 'me') === 'me' && j.state !== 'failed';
       });
       if (exists) { dup = true; return doc; }
       seq += 1; id = 'j' + seq;
@@ -4285,7 +4300,7 @@ async function approvePreview() {
       ready.forEach(function (it) {
         var exists = doc.jobs.some(function (j) {
           var d = (j.detail && typeof j.detail === 'object') ? j.detail : {};
-          return j.url === it.url && (j.target || d.destination || 'me') === (dest || 'me') && j.state !== 'failed';
+          return sameUrl(j.url, it.url) && (j.target || d.destination || 'me') === (dest || 'me') && j.state !== 'failed';
         });
         if (exists) { dup++; return; }
         seq += 1;
