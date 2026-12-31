@@ -4687,6 +4687,8 @@ function opsLoadSeg() {
   if (!configured()) { opsFail('مفيش توكن محفوظ. افتح الإعدادات وحط التوكن الأول.'); return; }
   if (OPS2.seg === 'lessons') return opsLoadLessons();
   if (OPS2.seg === 'files') return OPS2.file ? opsPaint() : opsLoadTree();
+  // تبويب الأخطاء محتاج الدروس عشان يعلّم «اتكرر» — بنحمّلها مرة واحدة
+  if (OPS2.seg === 'errors' && !OPS2.lessons) return opsLoadLessons().then(function () { return opsLoadStatus(false); });
   return opsLoadStatus(false);
 }
 
