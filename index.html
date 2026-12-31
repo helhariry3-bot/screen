@@ -1,12 +1,22 @@
 <!doctype html>
 <html lang="ar" dir="rtl">
 <head>
+<link rel="icon" href="data:,">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>طابور النسخ</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
-@font-face{font-family:'Cairo';src:url('cairo-400.woff2') format('woff2');font-weight:200 900;font-display:block}
+.cnt-line{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0 2px;font-size:13px;color:#5a6672}
+.cnt-line .cnt-lbl{font-size:11px;font-weight:700;color:#8b96a3;background:#f1f4f8;border-radius:6px;padding:2px 6px}
+.cnt-line .cnt-i b{font-size:14px;color:#0f172a;font-weight:800}
+.cnt-line .cnt-i.bad b{color:#c22a1e}
+.acts.g2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.acts.g2 .btn{width:100%;min-width:0;white-space:normal;line-height:1.3;height:auto;min-height:44px}
+.fixline{background:#fff8e6;border:1px solid #f2e0b0;border-radius:10px;padding:9px 11px;margin:8px 0 0;font-size:13px;line-height:1.6;color:#6b5320}
+.qbar{display:flex;gap:8px;margin:0 0 10px;width:100%;max-width:100%}
+.qbar .chip{flex:1 1 0;min-width:0;height:44px;font-size:13px;padding:0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+html,body{max-width:100%;overflow-x:hidden}
 :root{
   --bg:#eef2f6; --card:#fff; --ink:#0f172a; --muted:#6b7785; --line:#e3e8ef;
   --pri:#0b6bcb; --ok:#0e7d5a; --bad:#c22a1e; --wait:#5a6672;
@@ -40,10 +50,15 @@ body{background:var(--bg);font-family:'Cairo','Noto Sans Arabic',system-ui,sans-
 .pvone-row b{font-size:13.5px;color:#0b5aa8;white-space:nowrap}
 .pvone-row .btn.sm{flex:0 0 auto;font-size:12.5px;padding:8px 10px}
 
+/* خانة المدى */
+.range-row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.range-row .fld{margin:0}
+
 /* scroll */
-.scroll{flex:1 1 auto;overflow-y:auto;padding:6px 14px 0;padding-bottom:calc(150px + env(safe-area-inset-bottom,0px));scrollbar-width:none}
+.scroll{flex:1 1 auto;overflow-y:auto;padding:6px 14px 0;padding-bottom:calc(205px + env(safe-area-inset-bottom,0px));scrollbar-width:none}
 .scroll::-webkit-scrollbar{display:none}
 .view{display:none}
+#view-queue{padding-bottom:96px}
 .view.on{display:block}
 
 /* cards */
@@ -83,11 +98,15 @@ textarea:focus{outline:2px solid #bcd8f8;background:#fff}
 .add-row{width:100%;height:54px;margin-top:13px;border-radius:13px;border:1.5px dashed #b9c6d6;background:#fafcff;color:#0b5aa8;font-family:inherit;font-size:16px;font-weight:700;cursor:pointer}
 
 /* footer */
-.foot{position:absolute;inset:auto 0 0 0;padding:10px 14px 14px;background:linear-gradient(180deg,rgba(238,242,246,0),#eef2f6 28%);}
-.foot .btn{width:100%;height:56px}
-.btn{height:52px;border-radius:14px;border:0;background:var(--pri);color:#fff;font-family:inherit;font-size:17px;font-weight:700;cursor:pointer;box-shadow:0 6px 16px rgba(11,107,203,.25)}
+body.sheetOn .foot{display:none}
+.foot{position:absolute;inset:auto 0 0 0;padding:10px 14px 14px;background:linear-gradient(180deg,rgba(238,242,246,0),#eef2f6 22%,#eef2f6 100%);z-index:5}
+.foot-row{display:flex;flex-wrap:wrap;gap:8px}
+.foot .btn{flex:0 1 auto;width:auto;height:auto;min-height:56px;padding:10px 22px;min-width:130px}
+.foot .btn.wide{flex:1 1 100%}
+.foot .btn[hidden]{display:none}
+.btn{height:auto;min-height:52px;padding:10px 16px;line-height:1.35;white-space:normal;border-radius:14px;border:0;background:var(--pri);color:#fff;font-family:inherit;font-size:17px;font-weight:700;cursor:pointer;box-shadow:0 6px 16px rgba(11,107,203,.25)}
 .btn.ghost{background:#fff;border:1px solid #d7dee7;color:#2b3542;box-shadow:none}
-.btn.sm{height:44px;font-size:15px;padding:0 16px;border-radius:11px;width:auto;flex:0 0 auto;box-shadow:none}
+.btn.sm{height:auto;min-height:44px;font-size:15px;padding:8px 16px;line-height:1.3;white-space:normal;border-radius:11px;width:auto;flex:0 0 auto;box-shadow:none}
 .btn.danger{background:#fff;border:1.5px solid #f0b4ad;color:var(--bad);box-shadow:none}
 .foot .sub{text-align:center;font-size:13px;color:var(--muted);margin-top:6px}
 
@@ -107,6 +126,15 @@ textarea:focus{outline:2px solid #bcd8f8;background:#fff}
 .ct{font-size:13.5px;font-weight:700;padding:4px 9px;border-radius:9px;background:#f1f3f7;color:#5a6672}
 .ct.d{background:#e7f6ef;color:#0e7d5a}
 .ct.z{background:#fdecea;color:#c22a1e}
+.ct.f{background:#fdecea;color:#8f2318;border:1px solid #f3c9c3}
+.qsum{font-size:13px;color:#5a6672;margin:0 2px 8px}
+.qsum b{color:#0b5aa8}
+.qsum b.bad{color:#8f2318}
+.qsum-t{color:#8a96a3;font-size:12px}
+.qsrc{font-size:12px;color:#5a6672;background:#f1f3f7;border-radius:7px;padding:2px 7px;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qbulk{margin:0 0 10px}
+.qbulk-t{display:block;font-size:12px;color:#8a96a3;margin-top:6px}
+.qbtn b.qf{background:#8f2318;cursor:pointer}
 .dest{font-family:inherit;font-size:13.5px;font-weight:700;padding:7px 12px;border-radius:10px;border:1px solid #cfe1f7;background:#f5f9ff;color:#0b5aa8;cursor:pointer;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chain-lbl-in{font-size:13px;color:var(--muted);font-weight:400}
 
@@ -148,9 +176,9 @@ textarea:focus{outline:2px solid #bcd8f8;background:#fff}
 .meta i{color:#c3ccd6;font-style:normal}
 .bar{height:6px;border-radius:99px;background:#eaeef3;overflow:hidden;margin:8px 0 0}
 .bar i{display:block;height:100%;background:var(--pri);border-radius:99px}
-.err{display:flex;gap:8px;background:#fdf2f0;border:1px solid #f6d4cf;border-radius:11px;padding:10px 12px;margin:9px 0 0;font-size:14px;line-height:1.6;color:#8f2318}
+.err{display:flex;gap:8px;background:#fdf2f0;border:1px solid #f6d4cf;border-radius:11px;padding:10px 12px;margin:9px 0 0;font-size:14px;line-height:1.6;color:#8f2318;overflow-wrap:anywhere}
 .err svg{width:17px;height:17px;stroke:#c22a1e;fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;flex:0 0 auto;margin-top:2px}
-.acts{display:flex;align-items:center;gap:9px;margin-top:10px}
+.acts{display:flex;align-items:center;gap:9px;margin-top:10px;flex-wrap:wrap}
 .acts .dest{margin-inline-start:auto}
 
 
@@ -191,7 +219,7 @@ textarea:focus{outline:2px solid #bcd8f8;background:#fff}
 /* sheet */
 .sheet-wrap{position:absolute;inset:0;background:rgba(15,23,42,.45);display:none;align-items:flex-end}
 .sheet-wrap.on{display:flex}
-.sheet{width:100%;background:#fff;border-radius:20px 20px 0 0;padding:10px 16px 22px}
+.sheet{width:100%;max-height:92vh;overflow-y:auto;-webkit-overflow-scrolling:touch;background:#fff;border-radius:20px 20px 0 0;padding:10px 16px calc(26px + env(safe-area-inset-bottom))}
 .grab{width:38px;height:4px;border-radius:99px;background:#d8dee7;margin:4px auto 10px}
 .sheet-h{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
 .sheet-h b{font-size:18px}
@@ -220,6 +248,8 @@ body.busy{opacity:.75}
 @media (max-width:440px){.app{width:100%;height:100dvh}}
 
 /* image search */
+.srchin{width:100%;box-sizing:border-box;margin:0 0 8px;padding:12px 14px;border-radius:12px;border:1px solid #d7dbe2;background:#fff;font-family:inherit;font-size:14px;color:inherit}
+.srchin:focus{outline:none;border-color:#0b6bcb}
 .srch{display:flex;gap:8px}
 .srch input{flex:1 1 auto;min-width:0}
 .srch .go{flex:0 0 auto;height:46px;padding:0 16px;border-radius:12px;border:0;background:#0b6bcb;color:#fff;font-family:inherit;font-size:15px;font-weight:700;cursor:pointer}
@@ -250,6 +280,66 @@ body.busy{opacity:.75}
 .kv span{color:var(--muted);flex:0 0 auto;font-size:12.5px}
 .kv b{font-weight:600;color:var(--ink);text-align:left;direction:ltr;word-break:break-all;min-width:0}
 .kv b[dir="rtl"]{direction:rtl;text-align:right}
+/* الترتيب الجديد */
+.scroll{padding-bottom:16px}
+.foot{position:static;flex:0 0 auto;z-index:auto}
+.tabs{gap:0;padding:4px 4px calc(4px + env(safe-area-inset-bottom,0px));background:#fff;border-top:1px solid var(--line)}
+.tab{height:52px;border:0;border-radius:10px;flex-direction:column;justify-content:center;align-items:center;gap:2px}
+.tab.active{box-shadow:none;background:#eaf3fe;color:#0b5aa8}
+summary{cursor:pointer;min-height:48px;display:flex;align-items:center;font-weight:700;color:#0b5aa8}
+#pasteWrap>summary{justify-content:center;border:1.5px dashed #b9c6d6;border-radius:13px;background:#fff;margin:14px 0}
+.bar{height:8px;border-radius:9px;background:#e8edf3;overflow:hidden;margin-top:6px}
+.bar i{display:block;height:100%;background:var(--pri)}
+.run-item{border-top:1px solid #eef2f7;padding:10px 0 0;margin-top:10px}
+#fixedSources .job-main b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap!important}
+#fixedSources .job-main .url{direction:rtl}
+
+/* v3h: الطابور كارت واحد + صفوف تتفتح */
+.qcard{padding:4px 12px}
+.qrow{border-bottom:1px solid #eef2f6}
+.qrow:last-child{border-bottom:0}
+.qrow>summary{list-style:none;display:flex;align-items:center;gap:8px;padding:11px 0;cursor:pointer}
+.qrow>summary::-webkit-details-marker{display:none}
+.qrow>summary .qurl{flex:1;font-size:13px;direction:ltr;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#233040}
+.qbody{padding:0 0 12px}
+.qfail>summary .qurl{color:#8f2318}
+.qtype{display:inline-block;font-size:11px;font-weight:700;color:#1f4e79;background:#e7f0fa;border-radius:6px;padding:1px 6px;margin-left:4px;direction:rtl}
+/* v3h: زرار الحفظ فوق في رأس الشيت */
+.sheet-h .mini{margin-inline-start:auto}
+
+.sysbar{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 14px 4px;background:transparent}
+.sysbtn{background:none;border:0;font-family:inherit;font-size:12.5px;font-weight:700;color:#5a6672;padding:4px 2px;cursor:pointer}
+.sysver{font-size:12px;font-weight:700;color:#8a94a6;background:#e6eaf0;border-radius:7px;padding:2px 8px;letter-spacing:.2px}
+
+/* v5q: أرقام الرئيسية القابلة للضغط + فلاتر الطابور بعرض كامل */
+.numrow{display:flex;gap:8px;margin:10px 0 0}
+.numb{flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:center;gap:2px;
+  background:#f4f7fb;border:1px solid #dbe4ee;border-radius:12px;padding:10px 4px;cursor:pointer;font-family:inherit}
+.numb b{font-size:19px;line-height:1.1;color:#16202b}
+.numb span{font-size:11.5px;color:#5a6672}
+.numb.bad b{color:#b3261e}
+.numb:active{transform:scale(.985)}
+.qflt{display:flex;gap:8px;margin:0 0 10px;width:100%}
+.qfl{flex:1 1 0;min-width:0;height:46px;display:flex;align-items:center;justify-content:center;gap:5px;
+  background:#f4f7fb;border:1px solid #dbe4ee;border-radius:12px;font-family:inherit;font-size:12.5px;color:#3a4753;cursor:pointer}
+.qfl b{font-size:13px}
+.qfl.on{background:#1d4ed8;border-color:#1d4ed8;color:#fff}
+.qfl.on b{color:#fff}
+
+/* v5za: قسم التشغيل والحصة */
+.ops-list{margin-top:4px}
+.ops-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid rgba(0,0,0,.07)}
+.ops-row:last-child{border-bottom:0}
+.ops-name{font-size:14px;font-weight:600;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.ops-chip{font-size:11px;padding:1px 7px;border-radius:9px;font-weight:500}
+.ops-chip.on{background:#e4f4e6;color:#1d6b2c}
+.ops-chip.off{background:#f7e3e0;color:#8f2318}
+.ops-cron{font-family:monospace;font-size:11px;color:#666;direction:ltr}
+.ops-acts{display:flex;gap:6px}
+.ops-diff{margin-top:8px;border:1px solid rgba(0,0,0,.09);border-radius:10px;padding:8px}
+.ops-file{font-size:12px;font-weight:600;margin-bottom:4px}
+.ops-old{font-family:monospace;font-size:12px;direction:ltr;color:#8f2318}
+.ops-new{font-family:monospace;font-size:12px;direction:ltr;color:#1d6b2c}
 </style>
 </head>
 <body>
@@ -264,38 +354,17 @@ body.busy{opacity:.75}
     </div>
     <button class="qbtn" id="qbtn" onclick="openQueue()">
       <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
-      الطابور <b id="qcount">0</b>
+      الطابور <b id="qcount">0</b><b id="qfail" class="qf" hidden title="لينكات فشلت — افتح الفلتر" onclick="event.stopPropagation();openQueue(&#39;bad&#39;)">0</b>
     </button>
   </header>
 
-  <nav class="tabs" id="tabs">
-    <button class="tab active" data-tab="telegram" onclick="setTab('telegram')">
-      <svg viewBox="0 0 24 24"><path d="M21 4L3 11l5 2 2 6 3-4 5 3 3-14z"/></svg>
-      تليجرام
-    </button>
-    <button class="tab" data-tab="sites" onclick="setTab('sites')">
-      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c3 3 3 13 0 16M12 4c-3 3-3 13 0 16"/></svg>
-      مواقع
-    </button>
-    <button class="tab" data-tab="search" onclick="setTab('search')">
-      <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>
-      صور
-    </button>
-    <button class="tab" data-tab="filters" onclick="setTab('filters')">
-      <svg viewBox="0 0 24 24"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></svg>
-      الفلاتر
-    </button>
-    <button class="tab" data-tab="ledger" onclick="setTab('ledger')">
-      <svg viewBox="0 0 24 24"><path d="M5 4h14v16H5z"/><path d="M9 8h6M9 12h6M9 16h4"/></svg>
-      السجل
-    </button>
-  </nav>
 
   <main class="scroll" id="scroll">
     <section class="view" id="view-setup"><div id="setupBox"></div></section>
     <section class="view" id="view-telegram">
       <div id="runCard"></div>
-      <div id="composeBox"></div>
+      <div id="fixedSources"></div>
+      <details id="pasteWrap" ontoggle="syncFoot()"><summary>الصق لينكات</summary><div id="composeBox"></div></details>
     </section>
     <section class="view" id="view-sites"><div id="composeBoxWeb"></div></section>
     <section class="view" id="view-queue"><div id="queueBox"></div></section>
@@ -307,29 +376,94 @@ body.busy{opacity:.75}
   </main>
 
   <div class="foot">
-    <button class="btn" id="footBtn">أضف للطابور</button>
+    <div class="foot-row">
+      <button class="btn" id="footBtn">معاينة</button>
+      <button class="btn ghost" id="footAdd">أضف للطابور</button>
+    </div>
     <div class="sub" id="footSub"></div>
   </div>
+
+  <div class="sysbar">
+    <button class="sysbtn" onclick="openSetup()">⚙ الإعدادات</button>
+    <span class="sysver" id="verBadge">v?</span>
+  </div>
+
+  <nav class="tabs" id="tabs">
+    <button class="tab active" data-tab="telegram" onclick="setTab('telegram')">
+      <svg viewBox="0 0 24 24"><path d="M21 4L3 11l5 2 2 6 3-4 5 3 3-14z"/></svg>
+      الرئيسية
+    </button>
+    <button class="tab" data-tab="sites" onclick="setTab('sites')">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c3 3 3 13 0 16M12 4c-3 3-3 13 0 16"/></svg>
+      مواقع
+    </button>
+    <button class="tab" data-tab="search" onclick="setTab('search')">
+      <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>
+      بحث
+    </button>
+    <button class="tab" data-tab="filters" onclick="setTab('filters')">
+      <svg viewBox="0 0 24 24"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></svg>
+      الفلاتر
+    </button>
+    <button class="tab" data-tab="ledger" onclick="setTab('ledger')">
+      <svg viewBox="0 0 24 24"><path d="M5 4h14v16H5z"/><path d="M9 8h6M9 12h6M9 16h4"/></svg>
+      السجل
+    </button>
+  </nav>
 
   <div class="sheet-wrap" id="destWrap" onclick="if(event.target===this)closeDest()">
     <div class="sheet">
       <div class="grab"></div>
       <div class="sheet-h"><b>الوجهة</b>
+        <button class="mini pri" onclick="saveDest()">حفظ</button>
         <button class="icon-btn" onclick="closeDest()" aria-label="قفل"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       </div>
       <p class="note" style="margin:-6px 0 10px">اللينك ده هيروح على الوجهة اللي تختارها.</p>
-      <ul class="dest-list" id="destList"></ul>
+      <ul class="dest-list" id="destSheetList"></ul>
       <label class="fld" style="margin-top:10px"><span>أو اكتب وجهة جديدة</span><input id="destInput2" dir="auto" placeholder="اسم القناة أو المجموعة"></label>
       <div class="sheet-acts" style="margin-top:6px">
-        <button class="btn" onclick="saveDest()">حفظ</button>
         <button class="btn ghost" onclick="closeDest()">إلغاء</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="sheet-wrap" id="srcWrap" onclick="if(event.target===this)closeSrc()">
+    <div class="sheet">
+      <div class="grab"></div>
+      <div class="sheet-h"><b id="srcTitle">إعداد المصدر</b>
+        <button class="mini pri" onclick="saveSrc()">حفظ</button>
+        <button class="icon-btn" onclick="closeSrc()" aria-label="قفل"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+      <label class="fld"><span>الوجهة (آيدي أو @اسم أو لينك دعوة)</span>
+        <input id="srcTarget" dir="ltr" list="destList2" placeholder="-100… أو @name أو t.me/+…" oninput="loadCaptionFor(this.value)" onchange="loadCaptionFor(this.value)">
+        <datalist id="destList2"></datalist>
+      </label>
+      <div class="fld"><span id="srcCapDest">التعليق</span>
+        <p class="note" id="srcCapHint" style="margin:0 0 6px"></p>
+        <div class="chips" id="srcCapMode">
+          <button class="chip" data-m="c" onclick="pickCapMode('c')">تعليقي اللي تحت</button>
+          <button class="chip" data-m="o" onclick="pickCapMode('o')">نفس نص البوست</button>
+          <button class="chip" data-m="n" onclick="pickCapMode('n')">بدون نص</button>
+        </div>
+        <textarea id="srcCaption" dir="auto" rows="4" placeholder="تعليق ثابت (اختياري)" style="margin-top:8px;width:100%;min-height:96px;border:1px solid #dbe2ea;border-radius:12px;padding:10px 14px;font-family:inherit;font-size:17px;line-height:1.5;background:#f8fafc;color:#233040;resize:vertical;white-space:pre-wrap;word-break:break-word"></textarea>
+      </div>
+      <div class="fld"><span>الرياكشن</span>
+        <input id="srcReaction" dir="ltr" placeholder="إيموجي (فاضي = بدون)">
+        <div class="prov" id="srcEmojis" style="margin-top:8px"></div>
+      </div>
+      <div class="fld"><span>أنواع الملفات اللي تتنقل</span>
+        <div class="chips" id="srcTypes"></div>
+      </div>
+      <label class="fld"><span>عدد الملفات في الدورة</span><input id="srcPerRun" dir="ltr" inputmode="numeric"></label>
+      <div class="sheet-acts" style="margin-top:6px">
+        <button class="btn ghost" onclick="closeSrc()">إلغاء</button>
       </div>
     </div>
   </div>
 
   <div class="toast" id="toast"></div>
 </div>
-<script src="app.js?v=20261229c"></script>
+<script src="app.js?v=v5za"></script>
 </body>
 </html>
 
