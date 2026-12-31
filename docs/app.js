@@ -795,7 +795,9 @@ function toUI(j) {
     fetch_started_at: j.fetch_started_at || d.fetch_started_at || null,
     fetch_finished_at: j.fetch_finished_at || d.fetch_finished_at || null,
     finished_at: j.finished_at || d.finished_at || null,
-    step: j.step || d.step || null
+    step: j.step || d.step || null,
+    // تفاصيل البوست المصدر (إكس): الحساب · التاريخ · لينك البوست · الكابشن
+    meta: (j.meta && typeof j.meta === 'object') ? j.meta : null
   };
 }
 function jobs() { return (state.data && state.data.jobs) || []; }
