@@ -953,7 +953,7 @@ function render() {
   if (state.view === 'preview') sub = 'شوف اللي هينزل قبل ما تدخّله';
   if (state.view === 'filters') sub = 'شرط ← وجهة';
   if (state.view === 'ledger') sub = 'إيه اللي اتنشر فعلًا';
-  if (state.view === 'ops') sub = 'السجل الحي · الأخطاء · ملفات السيرفر · الدروس';
+  if (state.view === 'ops') sub = 'السجل الحي · الأخطاء · ملفات السيرفر · الدروس · الإصلاحات';
   if (state.view === 'telegram' || state.view === 'sites') sub = state.view === 'telegram' ? '' : 'أي لينك من بره';
   q('#hdrSub').textContent = sub;
 
@@ -1976,7 +1976,7 @@ async function addSourcesFrom(parsed, type, dest) {
   return { added: added.length, dup: dup };
 }
 
-var PAGE_VER = 'v6g';
+var PAGE_VER = 'v6h';
 /* v3m: تنزيل كل ملفات الريبو — بيتبني في المتصفح من شجرة الريبو
    (الطريقة القديمة كانت بتحوّل لسيرفر تاني مش بيسمح للمتصفح، فكانت بتفشل دايمًا) */
 var CRC_TBL = (function () {
@@ -5060,11 +5060,11 @@ async function opsLoadFixes(force) {
   var b = q('#opsBody');
   if (b) b.innerHTML = '<div class="card"><p class="note" style="margin:0">بيقرأ FIXES.md…</p></div>';
   try {
-    var f = await opsReadFile('docs/FIXES.md');
+    var f = await opsReadFile('FIXES.md');
     OPS2.fixes = opsParseFixes(f.text || '');
     OPS2.err = '';
   } catch (e) {
-    OPS2.err = 'مفيش docs/FIXES.md في الريبو، أو القراءة فشلت.';
+    OPS2.err = 'مفيش FIXES.md في ريبو الطابور، أو القراءة فشلت.';
     OPS2.fixes = { sections: [], count: 0 };
   }
   opsPaint();
