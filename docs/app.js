@@ -773,7 +773,13 @@ function toUI(j) {
     attempts: j.attempts,
     executor: j.executor,
     error_class: j.error_class,
-    error: d.error || dtext || null,
+    // v5zb: السبب الحقيقي في d.detail كان بيضيع — الشاشة كانت بتعرض العنوان بس
+    error: (function () {
+      var a = String(d.error || dtext || '').trim();
+      var b = String(d.detail || '').trim();
+      if (a && b && b.indexOf(a) === -1) return a + ' — ' + b;
+      return a || b || null;
+    })(),
     created_at: j.created_at,
     updated_at: j.updated_at,
     items_total: d.items_total,
@@ -1950,7 +1956,7 @@ async function addSourcesFrom(parsed, type, dest) {
   return { added: added.length, dup: dup };
 }
 
-var PAGE_VER = 'v5za';
+var PAGE_VER = 'v5zb';
 /* v3m: تنزيل كل ملفات الريبو — بيتبني في المتصفح من شجرة الريبو
    (الطريقة القديمة كانت بتحوّل لسيرفر تاني مش بيسمح للمتصفح، فكانت بتفشل دايمًا) */
 var CRC_TBL = (function () {
