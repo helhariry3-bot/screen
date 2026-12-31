@@ -1567,7 +1567,7 @@ function renderFixedSources() {
       '<input id="perRunInput" dir="ltr" inputmode="numeric" value="' + esc(String(perRun())) + '" onchange="setPerRun(this.value)"></label>' +
     '<div class="kv" style="margin-top:8px"><span>النسخ الفعلي</span>' +
       (dryFlag()
-        ? '<button class="mini" onclick="setDry(false)">شغّله</button>'
+        ? '<button class="mini" onclick="setDry(false)">فعّله</button>'
         : '<button class="mini" onclick="setDry(true)">وقّفه (فحص بس)</button>') +
     '</div>' +
     (dryFlag()
@@ -1950,7 +1950,7 @@ async function addSourcesFrom(parsed, type, dest) {
   return { added: added.length, dup: dup };
 }
 
-var PAGE_VER = 'v5z';
+var PAGE_VER = 'v5za';
 /* v3m: تنزيل كل ملفات الريبو — بيتبني في المتصفح من شجرة الريبو
    (الطريقة القديمة كانت بتحوّل لسيرفر تاني مش بيسمح للمتصفح، فكانت بتفشل دايمًا) */
 var CRC_TBL = (function () {
@@ -2078,6 +2078,7 @@ function renderSetup() {
       '<div class="card-h"><label>حالة الاتصال</label></div>' +
       '<p class="note" style="margin:0">' + esc(connectionText()) + '</p>' +
     '</div>' +
+    opsCard() +
     '<div class="card">' +
       '<div class="card-h"><label>مفاتيح بحث الصور (اختياري)</label></div>' +
       '<p class="note" style="margin:0 0 10px">ويكيميديا كومنز ومكتبة الكونجرس وناسا شغالين من غير أي مفتاح. المفاتيح دي بتزوّد مصادر، وبتتحفظ في المتصفح ده بس.</p>' +
@@ -2094,6 +2095,7 @@ function renderSetup() {
       '<label class="fld"><span>مسار ملف المعاينة</span><input id="cfgPvPath" dir="ltr" value="' + esc(cfg.previewPath || 'preview.json') + '"></label>' +
       '<div class="sheet-acts" style="margin-top:4px"><button class="btn ghost" onclick="savePvCfg()">حفظ إعداد المعاينة</button></div>' +
     '</div>';
+  setTimeout(function () { try { opsLoad(false); } catch (e) { } }, 0);
 }
 
 function connectionText() {
@@ -4339,3 +4341,290 @@ function boot() {
 
 document.addEventListener('DOMContentLoaded', boot);
 
+/* ================= v5za: التشغيل والحصة =================
+   شاشة الإعداد فيها قسم بيقرأ الـworkflows من جيت هاب، ويوقف/يشغّل أي واحد،
+   وبيعدّل جدول الـcron من غير أي ملفات. كل النداءات بتروح على نفس التوكن
+   اللي في المتصفح: Actions:write للإيقاف والتشغيل، Contents:write لملفات الجدول. */
+
+var OPS = { wf: null, runs: null, busy: '', err: '', cron: null, pending: null };
+
+function opsCard() {
+  return '<div class="card">' +
+    '<div class="card-h"><label>التشغيل والحصة</label></div>' +
+    '<p class="note" style="margin:0 0 8px">كل تشغيل بيتحسب دقيقة على الأقل. الجداول المتكررة هي اللي بتاكل الحصة، مش النسخ نفسه.</p>' +
+    '<div id="opsBox"><p class="note">بيقرأ من جيت هاب…</p></div>' +
+  '</div>' +
+  '<div class="card">' +
+    '<div class="card-h"><label>ملفات الريبو</label></div>' +
+    '<p class="note" style="margin:0 0 8px">اقرأ أي ملف من الريبو هنا (وانسخه لو محتاج تبعته)، أو ارفع ملف من الموبايل على مساره.</p>' +
+    '<label class="fld"><span>مسار الملف في الريبو</span><input id="opsFilePath" dir="ltr" placeholder=".github/workflows/inbox.yml"></label>' +
+    '<div class="sheet-acts">' +
+      '<button class="btn ghost" onclick="opsReadPath()">اقرأ الملف</button>' +
+    '</div>' +
+    '<textarea id="opsFileText" dir="ltr" rows="8" style="width:100%;margin-top:8px;font-family:monospace;font-size:12px" placeholder="محتوى الملف هيظهر هنا…"></textarea>' +
+    '<div class="sheet-acts" style="margin-top:8px">' +
+      '<label class="btn ghost" style="text-align:center;cursor:pointer">' +
+        'اختار ملف من الموبايل' +
+        '<input id="opsUpload" type="file" style="display:none" onchange="opsUploadPicked(this)">' +
+      '</label>' +
+    '</div>' +
+    '<p class="note" id="opsUploadNote" style="margin:6px 0 0"></p>' +
+    '<div class="sheet-acts"><button class="btn" onclick="opsUploadDo()">ارفع على المسار اللي فوق</button></div>' +
+  '</div>';
+}
+
+var OPS_UPLOAD = null;
+function opsUploadPicked(inp) {
+  OPS_UPLOAD = inp.files && inp.files[0] ? inp.files[0] : null;
+  var n = q('#opsUploadNote');
+  if (n) n.textContent = OPS_UPLOAD ? ('اتختار: ' + OPS_UPLOAD.name + ' (' + Math.round(OPS_UPLOAD.size / 1024) + ' كيلو)') : '';
+}
+
+async function opsReadPath() {
+  var path = (q('#opsFilePath').value || '').trim();
+  if (!path) { toast('اكتب مسار الملف'); return; }
+  var t = q('#opsFileText');
+  t.value = 'بيقرأ…';
+  try {
+    var f = await opsReadFile(path);
+    t.value = f.text || '';
+    if (!f.text) toast('الملف فاضي أو مش نص');
+  } catch (e) {
+    t.value = '';
+    toast((e && e.text) ? e.text : 'مش قادر أقرأ الملف');
+  }
+}
+
+async function opsUploadDo() {
+  var path = (q('#opsFilePath').value || '').trim();
+  if (!path) { toast('اكتب مسار الملف في الريبو'); return; }
+  if (!OPS_UPLOAD) { toast('اختار ملف من الموبايل الأول'); return; }
+  var note = q('#opsUploadNote');
+  try {
+    var text = await OPS_UPLOAD.text();
+    var sha = null;
+    try { var cur = await opsReadFile(path); sha = cur.sha; } catch (e) { sha = null; }
+    var body = { message: 'رفع ' + path + ' (من صفحة tg-copy)', content: btoa(unescape(encodeURIComponent(text))), branch: cfg.branch || 'main' };
+    if (sha) body.sha = sha;
+    await opsCall('/contents/' + path.split('/').map(encodeURIComponent).join('/'), { method: 'PUT', body: body });
+    if (note) note.textContent = 'اترفع: ' + path;
+    toast('اترفع');
+  } catch (e) {
+    var msg = (e && e.text) ? e.text : 'فشل الرفع. التوكن محتاج Contents: write.';
+    if (note) note.textContent = msg;
+    toast(msg);
+  }
+}
+
+function opsApi(path) { return cfg.api + '/repos/' + cfg.repo + path; }
+
+async function opsCall(path, opts) {
+  var o = opts || {};
+  var h = ghHeaders();
+  if (o.body) h['Content-Type'] = 'application/json';
+  var r = await fetch(opsApi(path), { method: o.method || 'GET', headers: h, body: o.body ? JSON.stringify(o.body) : undefined, cache: 'no-store' });
+  var b = await r.json().catch(function () { return null; });
+  if (!r.ok) throw ghError(r, b);
+  return b;
+}
+
+function opsDur(ms) {
+  var m = Math.round(ms / 60000);
+  return m < 1 ? 'أقل من دقيقة' : (m + ' دقيقة');
+}
+
+async function opsLoad(force) {
+  if (!configured()) { OPS.err = 'مفيش توكن محفوظ. حط التوكن فوق الأول.'; opsRender(); return; }
+  if (OPS.wf && !force) { opsRender(); return; }
+  OPS.err = '';
+  try {
+    var wf = await opsCall('/actions/workflows?per_page=100');
+    OPS.wf = (wf && wf.workflows) || [];
+    var runs = await opsCall('/actions/runs?per_page=50');
+    OPS.runs = (runs && runs.workflow_runs) || [];
+  } catch (e) {
+    OPS.err = e && e.text ? e.text : 'مش قادر أقرأ التشغيلات.';
+  }
+  opsRender();
+}
+
+function opsMinutes() {
+  var total = 0, n = 0;
+  (OPS.runs || []).forEach(function (r) {
+    if (!r.run_started_at || !r.updated_at) return;
+    var a = Date.parse(r.run_started_at), b = Date.parse(r.updated_at);
+    if (!isFinite(a) || !isFinite(b) || b < a) return;
+    total += (b - a); n++;
+  });
+  return { ms: total, n: n };
+}
+
+function opsFmtDate(iso) {
+  if (!iso) return '';
+  var d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  return d.toLocaleString('ar-EG', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
+
+function opsRender() {
+  var box = q('#opsBox');
+  if (!box) return;
+  if (OPS.err) { box.innerHTML = '<p class="note" style="color:#8f2318">' + esc(OPS.err) + '</p>' +
+      '<div class="sheet-acts"><button class="btn ghost" onclick="opsLoad(true)">جرّب تاني</button></div>'; return; }
+  if (!OPS.wf) { box.innerHTML = '<p class="note">بيقرأ من جيت هاب…</p>'; return; }
+
+  var m = opsMinutes();
+  var html = '<p class="note" style="margin:0 0 8px">آخر ' + m.n + ' تشغيل: مجموع ' + esc(opsDur(m.ms)) + ' تقريبًا. الحصة الشهرية ١٢ دولار compute.</p>';
+  html += '<div class="ops-list">';
+  OPS.wf.forEach(function (w) {
+    var off = w.state === 'disabled_manually' || w.state === 'disabled_inactivity';
+    html += '<div class="ops-row">' +
+      '<div class="ops-name">' + esc(w.name || w.path) + '<span class="ops-chip ' + (off ? 'off' : 'on') + '">' + (off ? 'موقوف' : 'شغال') + '</span></div>' +
+      '<div class="ops-acts">' +
+        (off
+          ? '<button class="mini" onclick="opsToggle(\'' + esc(w.id) + '\',false)">فعّله</button>'
+          : '<button class="mini" onclick="opsToggle(\'' + esc(w.id) + '\',true)">وقفه</button>') +
+        '<button class="mini" onclick="opsRun(\'' + esc(w.id) + '\')">تشغيل الآن</button>' +
+      '</div>' +
+    '</div>';
+  });
+  html += '</div>';
+
+  // الجدول
+  html += '<div class="card-h" style="margin-top:12px"><label>جداول التشغيل (cron)</label></div>';
+  if (!OPS.cron) {
+    html += '<p class="note" style="margin:0 0 8px">بيقرأ جداول الملفات اللي بتشتغل بالدقيقة.</p>' +
+      '<div class="sheet-acts"><button class="btn ghost" onclick="opsLoadCron()">اقرأ الجداول</button></div>';
+  } else {
+    OPS.cron.forEach(function (f, i) {
+      html += '<div class="ops-row"><div class="ops-name">' + esc(f.path.split('/').pop()) + '<span class="ops-cron">' + esc(f.crons.join(' · ') || 'مفيش جدول') + '</span></div></div>';
+    });
+    html += '<label class="fld" style="margin-top:8px"><span>الجدول الجديد</span>' +
+      '<select id="opsPreset">' +
+        '<option value="0 5-21 * * *">كل ساعة في ساعات النهار (٧ص–١١م)</option>' +
+        '<option value="*/30 5-21 * * *">كل ٣٠ دقيقة في ساعات النهار</option>' +
+        '<option value="0 * * * *">كل ساعة على مدار اليوم</option>' +
+        '<option value="23 */3 * * *">كل ٣ ساعات</option>' +
+        '<option value="*/10 * * * *">كل ١٠ دقايق</option>' +
+        '<option value="*/5 * * * *">كل ٥ دقايق</option>' +
+      '</select></label>' +
+      '<div class="sheet-acts"><button class="btn ghost" onclick="opsPreviewCron()">اعرض الفرق</button></div>';
+    if (OPS.pending) {
+      html += '<div class="ops-diff">' + OPS.pending.map(function (x) {
+        return '<div class="ops-file">' + esc(x.path.split('/').pop()) + '</div>' +
+          '<div class="ops-old">- ' + esc(x.old) + '</div><div class="ops-new">+ ' + esc(x.next) + '</div>';
+      }).join('') + '</div>' +
+      '<div class="sheet-acts"><button class="btn" onclick="opsApplyCron()">طبّق الجدول</button>' +
+      '<button class="btn ghost" onclick="opsCancelCron()">إلغاء</button></div>';
+    }
+  }
+  box.innerHTML = html;
+}
+
+async function opsToggle(id, disable) {
+  if (OPS.busy) return;
+  OPS.busy = id; OPS.err = '';
+  try {
+    await opsCall('/actions/workflows/' + encodeURIComponent(id) + (disable ? '/disable' : '/enable'), { method: 'PUT' });
+    toast(disable ? 'اتوقف' : 'اتشغّل');
+    OPS.wf = null; await opsLoad(true);
+  } catch (e) {
+    OPS.err = (e && e.text) ? e.text : 'فشل التغيير. التوكن محتاج صلاحية Actions: write.';
+    OPS.busy = ''; opsRender();
+    return;
+  }
+  OPS.busy = '';
+}
+
+async function opsRun(id) {
+  if (OPS.busy) return;
+  OPS.busy = id;
+  try {
+    await opsCall('/actions/workflows/' + encodeURIComponent(id) + '/dispatches', { method: 'POST', body: { ref: cfg.branch || 'main' } });
+    toast('اتطلق تشغيل جديد');
+  } catch (e) {
+    OPS.err = (e && e.text) ? e.text : 'مش قادر أطلق تشغيل.';
+  }
+  OPS.busy = ''; opsRender();
+}
+
+var OPS_FILES = ['.github/workflows/inbox.yml', '.github/workflows/cleanup.yml'];
+
+async function opsReadFile(path) {
+  var r = await fetch(opsApi('/contents/' + path.split('/').map(encodeURIComponent).join('/') + '?ref=' + encodeURIComponent(cfg.branch || 'main')), { headers: ghHeaders(), cache: 'no-store' });
+  var b = await r.json().catch(function () { return null; });
+  if (!r.ok) throw ghError(r, b);
+  var txt = '';
+  if (b && b.content && b.encoding === 'base64') {
+    var bin = atob(String(b.content).replace(/\s/g, ''));
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    txt = new TextDecoder('utf-8').decode(bytes);
+  }
+  return { path: path, text: txt, sha: b && b.sha };
+}
+
+function opsCrons(text) {
+  var out = [], re = /cron:\s*["']([^"']+)["']/g, m;
+  while ((m = re.exec(text))) out.push(m[1].trim());
+  return out;
+}
+
+async function opsLoadCron() {
+  OPS.err = ''; OPS.cron = null;
+  try {
+    var arr = [];
+    for (var i = 0; i < OPS_FILES.length; i++) {
+      var f = await opsReadFile(OPS_FILES[i]);
+      arr.push({ path: f.path, text: f.text, sha: f.sha, crons: opsCrons(f.text) });
+    }
+    OPS.cron = arr;
+  } catch (e) {
+    OPS.err = (e && e.text) ? e.text : 'مش قادر أقرأ ملفات الجدول.';
+  }
+  opsRender();
+}
+
+function opsPreviewCron() {
+  var sel = q('#opsPreset');
+  var val = sel ? sel.value : '';
+  if (!val) { toast('اختار جدول'); return; }
+  var pend = [];
+  (OPS.cron || []).forEach(function (f) {
+    var cur = f.crons[0] || '';
+    if (!cur) return;
+    var next = f.text.replace(/cron:\s*(["'])([^"']+)\1/g, function (all, q1) { return 'cron: ' + q1 + val + q1; });
+    if (next !== f.text) pend.push({ path: f.path, sha: f.sha, text: next, old: cur, next: val });
+  });
+  if (!pend.length) { toast('مفيش تغيير'); return; }
+  OPS.pending = pend;
+  opsRender();
+}
+
+function opsCancelCron() { OPS.pending = null; opsRender(); }
+
+async function opsApplyCron() {
+  if (!OPS.pending || !OPS.pending.length) return;
+  OPS.err = '';
+  try {
+    for (var i = 0; i < OPS.pending.length; i++) {
+      var x = OPS.pending[i];
+      var b64 = btoa(unescape(encodeURIComponent(x.text)));
+      await opsCall('/contents/' + x.path.split('/').map(encodeURIComponent).join('/'), {
+        method: 'PUT',
+        body: {
+          message: 'cron: ' + x.old + ' → ' + x.next + ' (من صفحة tg-copy)',
+          content: b64,
+          sha: x.sha,
+          branch: cfg.branch || 'main'
+        }
+      });
+    }
+    toast('الجدول اتظبط');
+    OPS.pending = null; OPS.cron = null;
+    OPS.wf = null; await opsLoad(true);
+  } catch (e) {
+    OPS.err = (e && e.text) ? e.text : 'فشل حفظ الجدول. التوكن محتاج صلاحية Contents: write.';
+    opsRender();
+  }
+}
