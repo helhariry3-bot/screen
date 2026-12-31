@@ -808,14 +808,16 @@ function destinationName(l) {
 
 /* ---------- rendering ---------- */
 function render() {
-  q('#hdrTitle').textContent = state.view === 'queue' ? 'الطابور'
+  var vb = q('#verBadge');
+  if (vb) vb.textContent = PAGE_VER;
+  q('#hdrTitle').firstChild.nodeValue = (state.view === 'queue' ? 'الطابور'
     : state.view === 'detail' ? 'تفاصيل اللينك'
     : state.view === 'setup' ? 'الإعداد'
     : state.view === 'search' ? 'بحث صور'
     : state.view === 'filters' ? 'الفلاتر'
     : state.view === 'ledger' ? 'السجل'
     : state.view === 'preview' ? (state.pvDetail != null ? 'تفاصيل' : 'معاينة')
-    : state.view === 'sites' ? 'مواقع' : 'الرئيسية';
+    : state.view === 'sites' ? 'مواقع' : 'الرئيسية') + ' ';
   var sub = '';
   if (state.view === 'queue') {
     var rs = runState();
@@ -1502,6 +1504,21 @@ async function runSource(id, dry) {
   } finally { busy(false); }
 }
 
+/* تحديث هادي كل ٤٠ ثانية: من غير ما تقفل شيت أو تقاطع كتابة، ومن غير ما تلفّ وتعيد الرسم لو مفيش جديد */
+var AUTO = { t: null, last: '' };
+function autoTick() {
+  if (document.visibilityState !== 'visible') return;
+  if (document.body.classList.contains('sheetOn')) return;
+  if (['telegram', 'queue', 'ledger'].indexOf(state.view) === -1) return;
+  if (state.loading) return;
+  load(false);
+  if (state.view === 'ledger') loadLedger(true);
+}
+function startAuto() {
+  if (AUTO.t) return;
+  AUTO.t = setInterval(autoTick, 40000);
+}
+
 function refreshQueueSoon() {
   if (!configured()) return;
   if (document.body.classList.contains('sheetOn')) return;   // المستخدم بيكتب — منقاطعوش
@@ -1787,7 +1804,7 @@ async function addSourcesFrom(parsed, type, dest) {
   return { added: added.length, dup: dup };
 }
 
-var PAGE_VER = 'v5c';
+var PAGE_VER = 'v5f';
 /* v3m: تنزيل كل ملفات الريبو — بيتبني في المتصفح من شجرة الريبو
    (الطريقة القديمة كانت بتحوّل لسيرفر تاني مش بيسمح للمتصفح، فكانت بتفشل دايمًا) */
 var CRC_TBL = (function () {
@@ -2113,8 +2130,34 @@ function accountBtnHtml(url, err, target) {
   return '<button class="btn sm" style="margin-top:8px" onclick="downloadAccount(\'' + esc(a.url) + '\',\'' + esc(target || '') + '\')">' +
       'نزّل الحساب (@' + esc(a.handle) + ') كله</button>' +
     '<p class="note" style="margin:6px 0 0">هيقرا حساب <bdi dir="ltr">@' + esc(a.handle) + '</bdi> ويضيف فيديوهاته للطابور' +
-    (target ? ' على نفس الوجهة' : '') + ' — الخطوة دي بتحسب بس، التنزيل بعد كده على الطابور.</p>';
+    (target ? ' على نفس الوجهة' : '') + ' — الخطوة دي بتحسب بس، التنزيل بعد كده على الطابور.</p>' +
+    (a.platform === 'tiktok'
+      ? '<p class="note" style="margin:6px 0 0;color:#8f2318">تيك توك بترفض السيرفر دلوقتي (اتجرب ٣١ ديسمبر): سرد الحساب بيرجع فاضي. المراجعة دي غالبًا هتفشل، وهقولك النتيجة لما ترجع.</p>'
+      : '');
 }
+var ACCT = { at: 0, before: null, url: '', busy: false, done: false };
+async function pollAccount() {
+  if (!ACCT.at || ACCT.busy || ACCT.done) return;
+  ACCT.busy = true;
+  try {
+    var r = await fetch(cfg.api + '/repos/' + cfg.repo + '/actions/workflows/account.yml/runs?per_page=1&branch=' + encodeURIComponent(cfg.branch), { headers: ghHeaders(), cache: 'no-store' });
+    var body = await r.json().catch(function () { return null; });
+    var run = body && body.workflow_runs && body.workflow_runs[0];
+    if (!run) return;                                   // لسه ما ظهرش
+    if (run.created_at && ACCT.at && new Date(run.created_at).getTime() < ACCT.at - 120000) return;
+    if (run.status !== 'completed') { toast('المراجعة شغالة على السيرفر…'); return; }
+    ACCT.done = true;
+    await load(false);
+    var added = (ACCT.before == null) ? null : (links().length - ACCT.before);
+    if (run.conclusion === 'success') {
+      toast(added && added > 0 ? ('المراجعة خلصت: اتضاف ' + added + ' فيديو للطابور') : 'المراجعة خلصت بس ماضافتش حاجة — الحساب غالبًا مرفوض من السيرفر');
+    } else {
+      toast('المراجعة فشلت على السيرفر — التفاصيل في صفحة التشغيل');
+    }
+  } catch (e) { /* المتابعة مش حرجة */ }
+  finally { ACCT.busy = false; }
+}
+
 async function downloadAccount(profUrl, target) {
   if (!configured()) { openSetup(); return; }
   busy(true);
@@ -2126,8 +2169,13 @@ async function downloadAccount(profUrl, target) {
     });
     if (r.status === 404) throw { text: 'ملف account.yml مش في الريبو — ارفعه الأول' };
     if (!(r.status === 204 || r.ok)) throw ghError(r, await r.json().catch(function () { return null; }));
-    toast('اتشغلت مراجعة الحساب — فيديوهاته هتدخل الطابور');
-    setTimeout(refreshQueueSoon, 9000);
+    ACCT.before = links().length;
+    ACCT.at = Date.now();
+    ACCT.url = profUrl;
+    toast('المراجعة اتبعتت — بتاخد دقيقة، وهقولك نتيجتها');
+    setTimeout(pollAccount, 8000);
+    setTimeout(pollAccount, 30000);
+    setTimeout(pollAccount, 75000);
   } catch (e) {
     toast((e && e.text) || 'مراجعة الحساب مشتغلتش');
   } finally { busy(false); }
@@ -2972,6 +3020,7 @@ async function load(showToast) {
     state.data = null;
   } finally { busy(false); render(); }
   if (showToast && !state.error) toast('الاتصال شغال');
+  startAuto();
 }
 
 
@@ -3397,7 +3446,7 @@ async function pollPreviews() {
         .sort(function (a, b) { return (b.seq || 0) - (a.seq || 0); })[0];
     if (!hit) return;
     if (hit.state === 'done') { it.data = hit; it.state = 'done'; changed = true; }
-    else if (hit.state === 'failed') { it.state = 'failed'; it.error = hit.error || 'المعاينة فشلت'; changed = true; }
+    else if (hit.state === 'failed') { it.state = 'failed'; it.error = hit.error || 'المعاينة فشلت'; it.hit = hit; changed = true; }
     else {
       it.hit = hit;                                  // أوقات الخطوات بتوصل قبل ما العنصر يخلص
       if (it.state !== 'running') { it.state = 'running'; changed = true; }
@@ -3440,9 +3489,12 @@ function pvLogHtml(it, idx) {
     for (var i = 0; i < steps.length; i++) { if (!steps[i].at) { curIdx = i; break; } }
   }
   if (failed && curIdx === -1) curIdx = steps.length - 1;   // فشل بعد آخر خطوة مسجلة
+  // لو الرد نفسه جه من السيرفر يبقى السيرفر بدأ وقرا، حتى لو الأوقات مش مكتوبة في الرد
+  var serverReached = (done || failed) && !!(it.data || it.hit);
   var rows = steps.map(function (st, i) {
-    var cls = (i === curIdx) ? (failed ? 'fail' : 'cur') : (st.at ? 'done' : 'wait');
-    var t = st.at ? fmtClock(st.at) : (done ? '—' : '');
+    var byServer = serverReached && i >= 1 && i <= 3;
+    var cls = (i === curIdx) ? (failed ? 'fail' : 'cur') : (st.at ? 'done' : (byServer ? 'done' : 'wait'));
+    var t = st.at ? fmtClock(st.at) : ((done || byServer) ? '—' : '');
     var extra = '';
     if (i === curIdx) {
       if (failed) extra = '';   // السبب بيتكتب مرة واحدة تحت السجل
@@ -3458,6 +3510,7 @@ function pvLogHtml(it, idx) {
 
   var note = '';
   if (failed) note += '<p class="err">السبب: ' + esc(it.error || 'فشل') + '</p>' + accountBtnHtml(it.url, it.error, (curDraft().dest || ''));
+  if (serverReached && !steps[2].at) note += '<p class="note" style="margin:6px 0 0">الرد جه من السيرفر، بس الأوقات مش متسجلة فيه — اللي مالوش وقت معروض «—».</p>';
   if (!done && !failed && !steps[1].at) {
     var s2 = it.dispatchedAt ? Math.round((Date.now() - new Date(it.dispatchedAt).getTime()) / 1000) : null;
     if (s2 != null && s2 > 45) note += '<p class="note" style="color:#8f2318;margin:8px 0 0">مفيش أي رد من السيرفر من ' + s2 + ' ثانية. غالبًا الـworkflow «preview» مش منشور أو الطلب مش واصل. جرّب تحديث الصفحة، ولو اتكرر راجع «إعداد المعاينة».</p>';
