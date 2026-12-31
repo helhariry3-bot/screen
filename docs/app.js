@@ -599,6 +599,7 @@ async function loadLedger(force) {
   }
   LEDGER.busy = false; LEDGER.loaded = true; LEDGER.at = Date.now();
   if (state.view === 'ledger') renderLedger();
+  if (state.view === 'ops') renderOps();
   renderParseCard();          // التحذير في خانة اللزق محتاج السجل
 }
 
@@ -921,6 +922,7 @@ function render() {
     : state.view === 'setup' ? 'الإعداد'
     : state.view === 'search' ? 'بحث صور'
     : state.view === 'filters' ? 'الفلاتر'
+    : state.view === 'ops' ? 'تشغيل'
     : state.view === 'ledger' ? 'السجل'
     : state.view === 'preview' ? (state.pvDetail != null ? 'تفاصيل' : 'معاينة')
     : state.view === 'sites' ? 'مواقع' : 'الرئيسية');
@@ -934,11 +936,12 @@ function render() {
   if (state.view === 'preview') sub = 'شوف اللي هينزل قبل ما تدخّله';
   if (state.view === 'filters') sub = 'شرط ← وجهة';
   if (state.view === 'ledger') sub = 'إيه اللي اتنشر فعلًا';
+  if (state.view === 'ops') sub = 'السجل الحي · الأخطاء · ملفات السيرفر · الدروس';
   if (state.view === 'telegram' || state.view === 'sites') sub = state.view === 'telegram' ? '' : 'أي لينك من بره';
   q('#hdrSub').textContent = sub;
 
   var isSub = (state.view === 'queue' || state.view === 'detail' || state.view === 'setup');
-  var hideFoot = (state.view === 'setup' || state.view === 'search' || state.view === 'preview' || state.view === 'filters' || state.view === 'ledger' || state.view === 'queue');
+  var hideFoot = (state.view === 'setup' || state.view === 'search' || state.view === 'preview' || state.view === 'filters' || state.view === 'ledger' || state.view === 'queue' || state.view === 'ops');
   if (q('#footBtn')) q('#footBtn').style.display = hideFoot ? 'none' : 'block';
   if (q('#footSub')) q('#footSub').style.display = hideFoot ? 'none' : 'block';
   q('#qbtn').style.display = (isSub || !configured()) ? 'none' : 'flex';
@@ -951,7 +954,7 @@ function render() {
   q('#qbtn').style.display = (isSub || !configured()) ? 'none' : 'flex';
 
   try {
-    if (['telegram', 'sites', 'queue', 'search', 'filters', 'ledger'].indexOf(state.view) > -1) localStorage.setItem('tgcopy.tab', state.view);
+    if (['telegram', 'sites', 'queue', 'search', 'filters', 'ledger', 'ops'].indexOf(state.view) > -1) localStorage.setItem('tgcopy.tab', state.view);
   } catch (e) { }
   qa('.tab').forEach(function (b) { b.classList.toggle('active', b.dataset.tab === state.tab && state.view === state.tab); });
   qa('.view').forEach(function (v) { v.classList.remove('on'); });
@@ -1956,7 +1959,7 @@ async function addSourcesFrom(parsed, type, dest) {
   return { added: added.length, dup: dup };
 }
 
-var PAGE_VER = 'v6b';
+var PAGE_VER = 'v6c';
 /* v3m: تنزيل كل ملفات الريبو — بيتبني في المتصفح من شجرة الريبو
    (الطريقة القديمة كانت بتحوّل لسيرفر تاني مش بيسمح للمتصفح، فكانت بتفشل دايمًا) */
 var CRC_TBL = (function () {
@@ -3120,6 +3123,7 @@ function setTab(t) {
   state.error = null;
   // السجل من غير تحديث كان بيعرض قراءة قديمة — يعني اللي اتنشر بعد آخر قراءة مش موجود
   if (t === 'ledger' && (!LEDGER.at || Date.now() - LEDGER.at > 20000)) loadLedger(true);
+  if (t !== 'ops') opsStopTimer();
   render();
 }
 function openQueue(f) { pushNav(); state.qFilter = f || 'all'; state.qFilterSet = !!f; state.qLimit = 40; state.view = 'queue'; render(); }
@@ -4636,4 +4640,457 @@ async function opsApplyCron() {
     OPS.err = (e && e.text) ? e.text : 'فشل حفظ الجدول. التوكن محتاج صلاحية Contents: write.';
     opsRender();
   }
+}
+
+/* ============================================================================
+   تبويب «تشغيل» — سجل حي · أخطاء بمقترح إصلاح · ملفات السيرفر · الدروس
+   بيقرأ من bulk-status.json و LESSONS.md وشجرة الريبو. التوكن من المتصفح بس.
+   ============================================================================ */
+var OPS2 = {
+  seg: 'live',
+  st: null, stAt: 0, stErr: '',
+  lessons: null, lessonsAt: 0,
+  tree: null, treeAt: 0,
+  file: null,          // {path, text, sha, editing, draft, diff}
+  err: '',
+  busy: false,
+  timer: null
+};
+var OPS_BLOCK = /cookie|\.session$|session\.|_session|creds|\.env/i;   // مسارات ممنوعة على الصفحة
+
+function opsStopTimer() {
+  if (OPS2.timer) { clearTimeout(OPS2.timer); OPS2.timer = null; }
+}
+
+/* ---------- بناء الشاشة ---------- */
+function renderOps() {
+  var box = q('#opsTabBox');
+  if (!box) return;
+  var segs = [['live', 'حي'], ['errors', 'أخطاء'], ['files', 'ملفات'], ['lessons', 'دروس']];
+  var h = '<div class="seg">';
+  for (var i = 0; i < segs.length; i++) {
+    h += '<button class="' + (OPS2.seg === segs[i][0] ? 'on' : '') + '" onclick="opsSeg(\'' + segs[i][0] + '\')">' + segs[i][1] + '</button>';
+  }
+  h += '</div><div id="opsBody"></div>';
+  box.innerHTML = h;
+  opsPaint();
+  opsLoadSeg();
+}
+
+function opsSeg(s) {
+  OPS2.seg = s;
+  OPS2.err = '';
+  renderOps();
+}
+
+function opsLoadSeg() {
+  if (!configured()) { opsFail('مفيش توكن محفوظ. افتح الإعدادات وحط التوكن الأول.'); return; }
+  if (OPS2.seg === 'lessons') return opsLoadLessons();
+  if (OPS2.seg === 'files') return OPS2.file ? opsPaint() : opsLoadTree();
+  return opsLoadStatus(false);
+}
+
+function opsFail(msg) {
+  var b = q('#opsBody');
+  if (b) b.innerHTML = '<div class="card"><p class="note" style="margin:0">' + esc(msg) + '</p></div>';
+}
+
+function opsPaint() {
+  var b = q('#opsBody');
+  if (!b) return;
+  if (OPS2.seg === 'live') b.innerHTML = opsLiveHtml();
+  else if (OPS2.seg === 'errors') b.innerHTML = opsErrorsHtml();
+  else if (OPS2.seg === 'files') b.innerHTML = opsFilesHtml();
+  else b.innerHTML = opsLessonsHtml();
+  opsArm();
+}
+
+/* ---------- حي: تحديث كل ١٠ ثواني ---------- */
+function opsArm() {
+  opsStopTimer();
+  if (OPS2.seg !== 'live') return;
+  OPS2.timer = setTimeout(function () {
+    if (document.visibilityState === 'hidden') { opsArm(); return; }
+    opsLoadStatus(true);
+  }, 10000);
+}
+
+async function opsLoadStatus(quiet) {
+  if (OPS2.busy) return;
+  OPS2.busy = true;
+  try {
+    var st = await bulkStatus();
+    if (st) { OPS2.st = st; OPS2.stAt = Date.now(); OPS2.stErr = ''; }
+    else if (!OPS2.st) OPS2.stErr = 'مفيش bulk-status.json في الريبو (يعني مفيش تشغيل bulk اتسجل).';
+    if (!quiet || !q('#opsBody')) opsPaint();
+    else opsPaint();
+  } catch (e) {
+    OPS2.stErr = 'قراءة الحالة فشلت: ' + (e && e.message ? e.message : e);
+    opsPaint();
+  } finally {
+    OPS2.busy = false;
+  }
+}
+
+function opsWhen(iso) {
+  if (!iso) return '—';
+  try {
+    var d = new Date(iso);
+    return d.toLocaleString('ar-EG', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  } catch (e) { return String(iso); }
+}
+
+function opsLiveHtml() {
+  var st = OPS2.st;
+  if (!st) return '<div class="card"><p class="note" style="margin:0">' + esc(OPS2.stErr || 'بيقرأ…') + '</p></div>';
+  var live = !/^(done|done_with_failures|stopped|failed)$/.test(String(st.state || ''));
+  var lines = (st.log_tail || []).slice(-100);
+  var h = '<div class="card">' +
+    '<div class="card-h"><label>' + esc(st.platform || '') + ' · ' + esc(st.account || '') + '</label>' +
+      '<span class="note" style="margin:0">' + (live ? 'شغال' : 'خلص') + '</span></div>' +
+    '<p class="note" style="margin:0 0 8px">' +
+      'نجح ' + esc(String(st.done || 0)) + ' · فشل ' + esc(String(st.failed || 0)) + ' · اتخطى ' + esc(String(st.skipped || 0)) +
+      ' من ' + esc(String(st.total || 0)) +
+      (st.current ? ' · بينزّل دلوقتي: <span dir="ltr">' + esc(String(st.current)) + '</span>' : '') +
+    '</p>' +
+    '<p class="note" style="margin:0 0 10px">بدأ ' + esc(opsWhen(st.started_at)) + ' · آخر تحديث ' + esc(opsWhen(st.updated_at)) +
+      (st.finished_at ? ' · خلص ' + esc(opsWhen(st.finished_at)) : '') +
+      (st.stop_reason ? ' · وقف: ' + esc(String(st.stop_reason)) : '') + '</p>' +
+    '<div class="logbox" id="opsLog">' + opsLogHtml(lines) + '</div>' +
+    '<p class="note" style="margin:8px 0 0">' + lines.length + ' سطر · بيتحدث كل ١٠ ثواني' +
+      (lines.length < 100 ? ' · الملف بيحفظ آخر ' + lines.length + ' سطر بس' : '') + '</p>' +
+    '</div>';
+  return h;
+}
+
+function opsLogHtml(lines) {
+  if (!lines.length) return '<span class="t">مفيش سطور في log_tail.</span>';
+  var out = [];
+  for (var i = 0; i < lines.length; i++) {
+    var ln = String(lines[i] == null ? '' : lines[i]);
+    var m = ln.match(/^\[([^\]]+)\]\s*([\s\S]*)$/);
+    var t = m ? m[1] : '', body = m ? m[2] : ln;
+    var cls = /❌|error|Error|Traceback|فشل|Exception/.test(body) ? 'bad'
+            : /✅|نجح|اتنشر/.test(body) ? 'good' : '';
+    out.push((t ? '<span class="t">' + esc(t) + '</span> ' : '') +
+             (cls ? '<span class="' + cls + '">' + esc(body) + '</span>' : esc(body)));
+  }
+  return out.join('\n');
+}
+
+/* ---------- أخطاء ---------- */
+var OPS_FIX = [
+  [/AuthKeyDuplicated/i, 'الجلسة اتستخدمت من IPين في نفس الوقت. سيبها للرانر بس (concurrency: tg-session) وامنع أي تشغيل من جهاز تاني بنفس الجلسة.'],
+  [/FloodWait|Too Many Requests|FLOOD/i, 'تليجرام بيحدّد السرعة. استنى المدة المكتوبة في الرسالة بالظبط، ومتعملش إعادة محاولة فورية.'],
+  [/FileTooLarge|أكبر من حد|too big/i, 'الملف أكبر من حد الحساب. نزّل جودة أقل، أو خلي التنزيل يقف عند الحد بدل ما يرفع ناقص.'],
+  [/larger than max|max-filesize/i, 'الملف أكبر من السقف المسموح في التنزيل. قلّل الجودة أو ارفع السقف من إعداد التشغيل.'],
+  [/التنزيل من اللينك فشل|yt-dlp exit/i, 'yt-dlp رجع فشل. اتأكد إن اللينك شغال من الرانر، وامسح أي بقايا في مجلد التنزيل قبل المحاولة.'],
+  [/Unsupported URL/i, 'المصدر مش مدعوم من yt-dlp — محتاج مسار تاني (API أو gallery-dl).'],
+  [/429|rate.?limit/i, 'الموقع رافض المعدل. استنى وقلّل عدد الطلبات في الدورة.'],
+  [/Timeout|timed out/i, 'العملية عدّت الوقت المسموح. زوّد timeout التشغيل أو قسّم الشغل.'],
+  [/ENOSPC|No space/i, 'مساحة الرانر خلصت. امسح ملفات التنزيل بعد كل فيديو.'],
+  [/Contents: read|Resource not accessible/i, 'صلاحيات التوكن/الـworkflow ناقصة — محتاج contents: write.'],
+  [/no session|SESSION/i, 'الجلسة مش موجودة أو تالفة. أعد ضبط TG_SESSION_B64 من الحساب الشغال.']
+];
+
+function opsSuggest(text) {
+  var t = String(text || '');
+  for (var i = 0; i < OPS_FIX.length; i++) if (OPS_FIX[i][0].test(t)) return OPS_FIX[i][1];
+  return 'شوف السطر ده في السجل الحي، وقارنه بـ LESSONS.md — لو الخطأ متكرر بعد إصلاح، سجّله هناك.';
+}
+
+function opsErrClass(line) {
+  var m = String(line || '').match(/([A-Za-z_][A-Za-z0-9_]*(?:Error|Exception|Timeout))\b/);
+  if (m) return m[1];
+  if (/أكبر من حد|larger than max/i.test(line)) return 'FileTooLarge';
+  if (/التنزيل من اللينك فشل/i.test(line)) return 'DownloadFailed';
+  if (/Unsupported URL/i.test(line)) return 'UnsupportedURL';
+  if (/❌/.test(line)) return 'Failed';
+  return '';
+}
+
+function opsErrorsFrom(st) {
+  if (st && st.errors && st.errors.length) return st.errors;
+  var lines = (st && st.log_tail) || [], map = {}, out = [];
+  for (var i = 0; i < lines.length; i++) {
+    var ln = String(lines[i] || '');
+    if (!/❌|Error|Exception|فشل|Traceback/.test(ln)) continue;
+    var c = opsErrClass(ln) || 'Failed';
+    if (!map[c]) { map[c] = { class: c, count: 0, sample: ln.slice(0, 300), last_at: '' }; out.push(map[c]); }
+    map[c].count++;
+    var tm = ln.match(/^\[([^\]]+)\]/);
+    if (tm) map[c].last_at = tm[1];
+  }
+  out.sort(function (a, b) { return (b.count || 0) - (a.count || 0); });
+  return out;
+}
+
+function opsLessonFor(cls) {
+  var L = OPS2.lessons;
+  if (!L || !L.items) return null;
+  for (var i = 0; i < L.items.length; i++) if (L.items[i].code && L.items[i].code.toLowerCase() === String(cls).toLowerCase()) return L.items[i];
+  return null;
+}
+
+function opsErrorsHtml() {
+  var st = OPS2.st;
+  if (!st) return '<div class="card"><p class="note" style="margin:0">' + esc(OPS2.stErr || 'بيقرأ…') + '</p></div>';
+  var errs = opsErrorsFrom(st);
+  if (!errs.length) return '<div class="card"><p class="note" style="margin:0">مفيش أخطاء في التشغيل الأخير.</p></div>';
+  var h = '<div class="card"><div class="card-h"><label>' + errs.length + ' نوع خطأ</label>' +
+          '<span class="note" style="margin:0">' + esc(String(st.done || 0)) + ' نجح · ' + esc(String(st.failed || 0)) + ' فشل</span></div>';
+  for (var i = 0; i < errs.length; i++) {
+    var e = errs[i], les = opsLessonFor(e.class);
+    var again = les && les.fixed_in ? '<span class="again">اتكرر</span>' : '';
+    h += '<div class="errrow">' +
+      '<b>' + esc(e.class) + '</b><span class="cnt">' + esc(String(e.count || 1)) + '</span>' + again +
+      (e.last_at ? ' <span class="note" style="margin:0">آخر ظهور ' + esc(opsWhen(e.last_at)) + '</span>' : '') +
+      '<code>' + esc(String(e.sample || '').slice(0, 300)) + '</code>' +
+      '<p class="note" style="margin:6px 0 0"><b>الإصلاح المقترح:</b> ' + esc(opsSuggest(e.sample || e.class)) + '</p>' +
+      (les ? '<p class="note" style="margin:4px 0 0">📘 الدرس: ' + esc(les.title || '') + (les.fixed_in ? ' (اتصلح في ' + esc(les.fixed_in) + ')' : '') + '</p>' : '') +
+      '</div>';
+  }
+  h += '</div>';
+  return h;
+}
+
+/* ---------- ملفات السيرفر ---------- */
+var OPS_GROUPS = [
+  ['workflows', 'ملفات التشغيل (workflows)', function (p) { return /^\.github\/workflows\//.test(p); }],
+  ['scripts', 'السكربتات', function (p) { return /\.py$/.test(p) && p.indexOf('/') < 0; }],
+  ['config', 'الإعدادات والبيانات', function (p) { return /\.(json|ya?ml|md)$/.test(p) && !/^\.github\/workflows\//.test(p) && p.indexOf('/') < 0; }],
+  ['logs', 'السجلات والتقارير', function (p) { return /^(logs|reports)\//.test(p) || /\.log$/.test(p) || /status.*\.json$/.test(p); }]
+];
+
+async function opsLoadTree(force) {
+  if (OPS2.tree && !force) return opsPaint();
+  var b = q('#opsBody');
+  if (b) b.innerHTML = '<div class="card"><p class="note" style="margin:0">بيقرأ شجرة الريبو…</p></div>';
+  try {
+    var r = await fetch(opsApi('/git/trees/' + encodeURIComponent(cfg.branch || 'main') + '?recursive=1'), { headers: ghHeaders(), cache: 'no-store' });
+    var body = await r.json().catch(function () { return null; });
+    if (!r.ok) throw ghError(r, body);
+    OPS2.tree = (body && body.tree) || [];
+    OPS2.treeAt = Date.now();
+  } catch (e) {
+    OPS2.err = 'قراءة الملفات فشلت: ' + (e && e.message ? e.message : e);
+  }
+  opsPaint();
+}
+
+function opsFilesHtml() {
+  if (OPS2.file) return opsFileHtml();
+  if (!OPS2.tree) return '<div class="card"><p class="note" style="margin:0">' + esc(OPS2.err || 'بيقرأ…') + '</p></div>';
+  var files = OPS2.tree.filter(function (n) { return n.type === 'blob'; }).map(function (n) { return n.path; });
+  var h = '<div class="card"><div class="card-h"><label>' + files.length + ' ملف</label>' +
+          '<button class="mini" onclick="opsLoadTree(true)">تحديث</button></div>';
+  var used = {};
+  for (var g = 0; g < OPS_GROUPS.length; g++) {
+    var grp = OPS_GROUPS[g], rows = [];
+    for (var i = 0; i < files.length; i++) {
+      if (used[files[i]]) continue;
+      if (grp[2](files[i])) { used[files[i]] = 1; rows.push(files[i]); }
+    }
+    if (!rows.length) continue;
+    h += '<div class="fgroup"><h4>' + esc(grp[1]) + ' (' + rows.length + ')</h4>';
+    for (var k = 0; k < rows.length && k < 60; k++) {
+      var pth = rows[k], blocked = OPS_BLOCK.test(pth);
+      h += '<div class="frow" ' + (blocked ? '' : 'onclick="opsOpenFile(\'' + esc(pth).replace(/'/g, "\\'") + '\')"') + '>' +
+             '<span class="p">' + esc(pth) + '</span>' +
+             (blocked ? '<span class="note" style="margin:0">محجوب</span>' : '<span class="note" style="margin:0">فتح</span>') +
+           '</div>';
+    }
+    if (rows.length > 60) h += '<p class="note" style="margin:0">+ ' + (rows.length - 60) + ' ملف كمان (مش معروضين)</p>';
+    h += '</div>';
+  }
+  var rest = files.filter(function (p) { return !used[p]; });
+  if (rest.length) {
+    h += '<div class="fgroup"><h4>ملفات تانية (' + rest.length + ')</h4>';
+    for (var j = 0; j < rest.length && j < 20; j++) {
+      h += '<div class="frow" onclick="opsOpenFile(\'' + esc(rest[j]).replace(/'/g, "\\'") + '\')"><span class="p">' + esc(rest[j]) + '</span><span class="note" style="margin:0">فتح</span></div>';
+    }
+    h += '</div>';
+  }
+  h += '</div>';
+  return h;
+}
+
+async function opsOpenFile(path) {
+  if (OPS_BLOCK.test(path)) { toast('الملف ده محجوب على الصفحة'); return; }
+  OPS2.file = { path: path, text: '', sha: null, editing: false, draft: '', diff: null, busy: true };
+  opsPaint();
+  try {
+    var f = await opsReadFile(path);
+    OPS2.file.text = f.text || '';
+    OPS2.file.sha = f.sha || null;
+    OPS2.file.busy = false;
+  } catch (e) {
+    OPS2.file.busy = false;
+    OPS2.file.err = 'قراءة الملف فشلت: ' + (e && e.message ? e.message : e);
+  }
+  opsPaint();
+}
+
+function opsFileBack() { OPS2.file = null; opsPaint(); }
+
+function opsFileHtml() {
+  var f = OPS2.file;
+  var h = '<div class="card"><div class="card-h"><label dir="ltr" style="font-family:ui-monospace,monospace;font-size:12px">' + esc(f.path) + '</label>' +
+          '<button class="mini" onclick="opsFileBack()">رجوع</button></div>';
+  if (f.busy) { h += '<p class="note" style="margin:0">بيقرأ…</p></div>'; return h; }
+  if (f.err) { h += '<p class="note" style="margin:0">' + esc(f.err) + '</p></div>'; return h; }
+  if (f.editing) {
+    h += '<textarea id="opsEdit" dir="ltr" rows="16" style="width:100%;font-family:ui-monospace,monospace;font-size:12px;border:1px solid #dbe2ea;border-radius:10px;padding:10px;white-space:pre;overflow:auto">' + esc(f.draft) + '</textarea>' +
+         '<div class="sheet-acts" style="margin-top:8px">' +
+           '<button class="btn" onclick="opsPreviewDiff()">معاينة الفرق</button>' +
+           '<button class="btn ghost" onclick="opsCancelEdit()">إلغاء</button>' +
+         '</div>';
+    if (f.diff) {
+      h += '<div class="diff" style="margin-top:8px">' + opsDiffHtml(f.diff) + '</div>' +
+           '<p class="note" style="margin:6px 0 0">+' + f.diff.adds + ' سطر · −' + f.diff.dels + ' سطر</p>' +
+           '<div class="sheet-acts" style="margin-top:6px"><button class="btn" onclick="opsSaveFile()">حفظ على جيت هاب</button></div>';
+    }
+    h += '</div>';
+    return h;
+  }
+  h += '<div class="sheet-acts" style="margin:0 0 8px"><button class="btn ghost" onclick="opsStartEdit()">تعديل</button></div>' +
+       '<pre class="diff" style="margin:0">' + esc(f.text.slice(0, 20000)) + '</pre>' +
+       (f.text.length > 20000 ? '<p class="note" style="margin:6px 0 0">معروض أول 20000 حرف من ' + f.text.length + '</p>' : '') +
+       '</div>';
+  return h;
+}
+
+function opsStartEdit() {
+  OPS2.file.draft = OPS2.file.text;
+  OPS2.file.editing = true;
+  OPS2.file.diff = null;
+  opsPaint();
+}
+
+function opsCancelEdit() {
+  OPS2.file.editing = false;
+  OPS2.file.diff = null;
+  opsPaint();
+}
+
+function opsLineDiff(a, b) {
+  var A = String(a).split('\n'), B = String(b).split('\n');
+  var p = 0;
+  while (p < A.length && p < B.length && A[p] === B[p]) p++;
+  var s = 0;
+  while (s < A.length - p && s < B.length - p && A[A.length - 1 - s] === B[B.length - 1 - s]) s++;
+  var del = A.slice(p, A.length - s), add = B.slice(p, B.length - s);
+  return { head: A.slice(0, p), del: del, add: add, tail: A.slice(A.length - s), adds: add.length, dels: del.length };
+}
+
+function opsPreviewDiff() {
+  var ta = q('#opsEdit');
+  OPS2.file.draft = ta ? ta.value : OPS2.file.draft;
+  OPS2.file.diff = opsLineDiff(OPS2.file.text, OPS2.file.draft);
+  opsPaint();
+}
+
+function opsDiffHtml(d) {
+  var out = [];
+  var from = Math.max(0, d.head.length - 3);
+  for (var i = from; i < d.head.length; i++) out.push(' ' + esc(d.head[i]));
+  for (var j = 0; j < d.del.length; j++) out.push('<span class="del">− ' + esc(d.del[j]) + '</span>');
+  for (var k = 0; k < d.add.length; k++) out.push('<span class="add">+ ' + esc(d.add[k]) + '</span>');
+  for (var m = 0; m < d.tail.length && m < 3; m++) out.push(' ' + esc(d.tail[m]));
+  return out.join('\n');
+}
+
+async function opsSaveFile() {
+  var f = OPS2.file;
+  if (!f || !f.editing) return;
+  if (!f.diff) { toast('اعمل معاينة الفرق الأول'); return; }
+  try {
+    var bytes = new TextEncoder().encode(f.draft);
+    var bin = '';
+    for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    var body = { message: 'تعديل من الصفحة: ' + f.path, content: btoa(bin), branch: cfg.branch || 'main' };
+    if (f.sha) body.sha = f.sha;
+    await opsCall('/contents/' + f.path.split('/').map(encodeURIComponent).join('/'), { method: 'PUT', body: body });
+    toast('اتحفظ على جيت هاب');
+    f.text = f.draft; f.editing = false; f.diff = null;
+    OPS2.tree = null;
+    opsPaint();
+  } catch (e) {
+    toast('الحفظ فشل: ' + (e && e.message ? e.message : e));
+  }
+}
+
+/* ---------- دروس ---------- */
+async function opsLoadLessons(force) {
+  if (OPS2.lessons && !force) return opsPaint();
+  var b = q('#opsBody');
+  if (b) b.innerHTML = '<div class="card"><p class="note" style="margin:0">بيقرأ LESSONS.md…</p></div>';
+  try {
+    var f = await opsReadFile('LESSONS.md');
+    OPS2.lessons = opsParseLessons(f.text || '');
+    OPS2.lessonsAt = Date.now();
+    OPS2.err = '';
+  } catch (e) {
+    OPS2.err = 'مفيش LESSONS.md في الريبو لسه، أو القراءة فشلت.';
+    OPS2.lessons = { items: [], raw: '' };
+  }
+  opsPaint();
+}
+
+function opsParseLessons(text) {
+  var lines = String(text || '').split('\n'), items = [], cur = null;
+  for (var i = 0; i < lines.length; i++) {
+    var ln = lines[i];
+    var h = ln.match(/^##\s+(.+)$/);
+    if (h) {
+      var title = h[1].trim();
+      var codeM = title.match(/`([^`]+)`/);
+      cur = { title: title.replace(/`/g, ''), code: codeM ? codeM[1] : '', body: [], fixed_in: '', recurred: '' };
+      items.push(cur);
+      continue;
+    }
+    if (!cur) continue;
+    var fm = ln.match(/^\s*[-*]?\s*(fixed_in|recurred|status|code)\s*:\s*(.+)$/i);
+    if (fm) {
+      var k = fm[1].toLowerCase(), v = fm[2].trim();
+      if (k === 'fixed_in') cur.fixed_in = v;
+      else if (k === 'recurred') cur.recurred = v;
+      else if (k === 'code') cur.code = v.replace(/`/g, '');
+      else cur.body.push(ln);
+      continue;
+    }
+    cur.body.push(ln);
+  }
+  return { items: items, raw: text || '' };
+}
+
+function opsLessonsHtml() {
+  var L = OPS2.lessons;
+  if (!L) return '<div class="card"><p class="note" style="margin:0">' + esc(OPS2.err || 'بيقرأ…') + '</p></div>';
+  if (!L.items.length) return '<div class="card"><p class="note" style="margin:0">' + esc(OPS2.err || 'LESSONS.md فاضي.') + '</p></div>';
+  var h = '<div class="card"><div class="card-h"><label>' + L.items.length + ' درس</label>' +
+          '<button class="mini" onclick="opsLoadLessons(true)">تحديث</button></div>';
+  for (var i = 0; i < L.items.length; i++) {
+    var it = L.items[i];
+    h += '<div class="errrow"><b>' + esc(it.title) + '</b>' +
+      (it.fixed_in ? '<span class="cnt" style="background:#e7f6ec;color:#12643a">اتصلح ' + esc(it.fixed_in) + '</span>' : '') +
+      (it.recurred ? '<span class="again">اتكرر</span>' : '') +
+      '<div class="md">' + opsMd(it.body.join('\n')) + '</div></div>';
+  }
+  h += '</div>';
+  return h;
+}
+
+function opsMd(t) {
+  var out = [], lines = String(t || '').split('\n');
+  for (var i = 0; i < lines.length; i++) {
+    var ln = lines[i].replace(/\s+$/, '');
+    if (!ln.trim()) continue;
+    var e = esc(ln)
+      .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+      .replace(/`([^`]+)`/g, '<code>$1</code>');
+    if (/^\s*[-*]\s+/.test(ln)) out.push('<p style="margin:0 0 4px">• ' + e.replace(/^\s*[-*]\s+/, '') + '</p>');
+    else out.push('<p>' + e + '</p>');
+  }
+  return out.join('');
 }
