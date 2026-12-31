@@ -1956,7 +1956,7 @@ async function addSourcesFrom(parsed, type, dest) {
   return { added: added.length, dup: dup };
 }
 
-var PAGE_VER = 'v5zb';
+var PAGE_VER = 'v6b';
 /* v3m: تنزيل كل ملفات الريبو — بيتبني في المتصفح من شجرة الريبو
    (الطريقة القديمة كانت بتحوّل لسيرفر تاني مش بيسمح للمتصفح، فكانت بتفشل دايمًا) */
 var CRC_TBL = (function () {
@@ -2273,6 +2273,8 @@ function profileOf(u) {
   var m;
   m = s.match(/tiktok\.com\/@([A-Za-z0-9._]+)\/?(?:[?#].*)?$/i);
   if (m) return { handle: m[1], platform: 'tiktok', url: profileUrl('tiktok', m[1]) };
+  m = s.match(/^(?:https?:\/\/)?(?:www\.|mobile\.)?(?:x|twitter)\.com\/([A-Za-z0-9_]{1,15})(?:\/media)?\/?(?:[?#].*)?$/i);
+  if (m && !/^(home|i|search|explore|hashtag|settings|intent|messages|notifications|compose|share)$/i.test(m[1])) return { handle: m[1], platform: 'twitter', url: profileUrl('twitter', m[1]) };
   m = s.match(/instagram\.com\/([A-Za-z0-9._]+)\/?(?:[?#].*)?$/i);
   if (m) return { handle: m[1], platform: 'instagram', url: profileUrl('instagram', m[1]) };
   m = s.match(/youtube\.com\/(?:@|c\/|user\/)([A-Za-z0-9._-]+)(?:\/(?:videos|shorts))?\/?(?:[?#].*)?$/i);
@@ -2285,6 +2287,7 @@ function profileOf(u) {
   return null;
 }
 function profileUrl(plat, h) {
+  if (plat === 'twitter') return 'https://x.com/' + h;
   if (plat === 'tiktok') return 'https://www.tiktok.com/@' + h;
   if (plat === 'instagram') return 'https://www.instagram.com/' + h;
   if (plat === 'youtube') return 'https://www.youtube.com/@' + h;
