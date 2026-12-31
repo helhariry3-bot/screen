@@ -781,7 +781,13 @@ function toUI(j) {
 function jobs() { return (state.data && state.data.jobs) || []; }
 function links() { return jobs().map(toUI); }
 function jobById(id) { return jobs().filter(function (j) { return j.id === id; })[0] || null; }
-function paused() { try { return localStorage.getItem('tgcopy.paused') === '1'; } catch (e) { return false; } }
+function paused() {
+  // الأصل هو queue.json — الرانر بيحترمه (copy.yml سطر 422). الـlocalStorage
+  // بقى نسخة للعرض بس، عشان الصفحة كانت بتقول «موقوف» والسيرفر بيكمّل.
+  var d = state.data;
+  if (d && d.settings && typeof d.settings.paused === 'boolean') return d.settings.paused;
+  try { return localStorage.getItem('tgcopy.paused') === '1'; } catch (e) { return false; }
+}
 function runState() {
   if (links().some(function (l) { return stateAr(l.state) === 'بينزل'; })) return 'running';
   if (paused()) return 'stopped';
@@ -902,7 +908,7 @@ function render() {
   var sub = '';
   if (state.view === 'queue') {
     var rs = runState();
-    sub = links().length ? (links().length + ' بوست في الطابور · ' + (rs === 'running' ? 'واحد بينزل دلوقتي' : (rs === 'stopped' ? 'التشغيل موقوف من الصفحة' : (queuedCount() + ' مستنيين التشغيل')))) : 'الطابور فاضي';
+    sub = links().length ? (links().length + ' بوست في الطابور · ' + (rs === 'running' ? 'واحد بينزل دلوقتي' : (rs === 'stopped' ? 'الإرسال موقوف' : (queuedCount() + ' مستنيين التشغيل')))) : 'الطابور فاضي';
   }
   if (state.view === 'detail') sub = 'من الطابور';
   if (state.view === 'search') sub = 'دوّر بكلمة أو بالصورة، ونزّل على تليجرام';
@@ -1887,7 +1893,7 @@ async function addSourcesFrom(parsed, type, dest) {
   return { added: added.length, dup: dup };
 }
 
-var PAGE_VER = 'v5p';
+var PAGE_VER = 'v5s';
 /* v3m: تنزيل كل ملفات الريبو — بيتبني في المتصفح من شجرة الريبو
    (الطريقة القديمة كانت بتحوّل لسيرفر تاني مش بيسمح للمتصفح، فكانت بتفشل دايمًا) */
 var CRC_TBL = (function () {
@@ -2649,12 +2655,24 @@ function renderRun(isTg) {
     : !RUNS.loaded ? 'بقرا دورات المصادر…'
     : 'مفيش حاجة شغالة';
   var n = queuedCount();
-  el.innerHTML = '<div class="card"><p class="qsum" style="margin:0 0 6px">' + todayLine() + '</p><div class="run-top"><b>' + title + '</b>' +
-    '<button class="stop' + (paused() ? ' on' : '') + '" onclick="toggleRun()">' + (paused() ? 'تشغيل الطابور' : 'إيقاف الطابور') + '</button></div>' +
+  var todayDone = 0;
+  (function () {
+    var now = new Date();
+    ((LEDGER.data && LEDGER.data.entries) || []).forEach(function (e) {
+      var t = toDate(e.at);
+      if (e.state === 'done' && !e.removed_at && t && t.toDateString() === now.toDateString()) todayDone++;
+    });
+  })();
+  el.innerHTML = '<div class="card"><div class="run-top"><b>' + title + '</b>' +
+    '<button class="stop' + (paused() ? ' on' : '') + '" onclick="toggleRun()">' + (paused() ? 'تشغيل الإرسال' : 'وقف الإرسال') + '</button></div>' +
     items +
+    '<div class="numrow">' +
+      '<button class="numb" onclick="openQueue(\'wait\')"><b>' + n + '</b><span>مستني</span></button>' +
+      '<button class="numb' + (failed ? ' bad' : '') + '" onclick="openQueue(\'bad\')"><b>' + failed + '</b><span>مشاكل</span></button>' +
+      '<button class="numb" onclick="openQueue(\'done\')"><b>' + todayDone + '</b><span>اتنشر النهاردة</span></button>' +
+    '</div>' +
+    (paused() ? '<p class="note" style="margin:8px 0 0">الإرسال موقوف — المهام اللي تحت مستنية، واللي شغال دلوقتي بيكمّل.</p>' : '') +
     (state.error ? '<p class="note" style="color:#8f2318">' + esc(state.error.text || 'خطأ') + '</p><button class="mini" onclick="load(false)">جرّب تاني</button> <button class="mini" onclick="openSetup()">الإعدادات</button>' : '') +
-    (n ? '<p class="note">' + n + ' مستني' + (paused() ? ' (الإرسال موقوف)' : '') + '</p>' : '') +
-    issuesBlock(failed, ledgerBad) +
     '</div>';
 }
 
@@ -2792,7 +2810,15 @@ function renderQueue() {
   var noLed = doneNoLedger();
   var noLedKeys = {};
   noLed.forEach(function (l) { noLedKeys[urlKeyOf(l.url)] = 1; });
+  var runN = allL.filter(function (l) { return stateAr(l.state) === 'بينزل'; }).length;
+  var waitOnlyN = allL.filter(function (l) { return stateAr(l.state) === 'مستني'; }).length;
+  var doneOnlyN = allL.filter(function (l) { return stateAr(l.state) === 'اترفع'; }).length;
+  // الافتراضي: المشاكل لو فيه، وإلا المستني. «كله» اختيار صريح.
+  if (state.qFilter === 'all' && !state.qFilterSet) state.qFilter = badN ? 'bad' : (waitOnlyN ? 'wait' : 'done');
   var pool0 = (state.qFilter === 'bad') ? allL.filter(isBad)
+    : (state.qFilter === 'wait') ? allL.filter(function (l) { return stateAr(l.state) === 'مستني'; })
+    : (state.qFilter === 'run') ? allL.filter(function (l) { return stateAr(l.state) === 'بينزل'; })
+    : (state.qFilter === 'done') ? allL.filter(function (l) { return stateAr(l.state) === 'اترفع'; })
     : (state.qFilter === 'noledger') ? noLed
     : (state.qFilter === 'empty') ? allL.filter(function (l) { var a = stateAr(l.state); return noMedia(l) && (a === 'فشل' || a === 'محجوب'); })
     : allL.slice();
@@ -2817,17 +2843,15 @@ function renderQueue() {
     byDest[d] = (byDest[d] || 0) + 1;
   });
   var destLine = Object.keys(byDest).map(function (d) { return byDest[d] + ' في ' + destName(d); }).join(' · ');
-  var bar = '<p class="qsum">الطابور: مستني <b>' + waitN + '</b> · فشل <b class="' + (badN ? 'bad' : '') + '">' + badN + '</b> · خلص <b>' + doneN + '</b>' +
-      ' <span class="qsum-t">(المجموع ' + allL.length + ' بوست من أول ما اشتغل — ده مش كله مستني)</span></p>' +
-    (ledgerFailCount() ? '<p class="qsum-t" style="margin:-2px 0 8px">وفي <b>' + ledgerFailCount() + '</b> فشل مسجّل في السجل من محاولات قديمة — <a href="#" onclick="openLedgerFailed();return false" style="color:var(--bad)">افتحهم</a></p>' : '') +
-    (destLine ? '<p class="qsum-t" style="margin:-2px 0 8px">خلصوا على فين: ' + esc(destLine) + ' — اللي في وجهة تانية مش في قناتك.</p>' : '') +
-    '<input id="qSearch" class="srchin" dir="auto" placeholder="دوّر برقم البوست أو اللينك أو الوجهة" value="' + esc(state.qSearch || '') + '" oninput="setQSearch(this.value)">' +
-    '<div class="qbar">' +
-    '<button class="chip' + (state.qFilter === 'bad' ? ' on' : '') + '" onclick="setQFilter(&#39;bad&#39;)">فشل أو محجوب (' + badN + ')</button>' +
-    (noLed.length ? '<button class="chip' + (state.qFilter === 'noledger' ? ' on' : '') + '" style="color:var(--bad)" onclick="setQFilter(&#39;noledger&#39;)">اترفعوا من غير سجل (' + noLed.length + ')</button>' : '') +
-    (emptyN ? '<button class="chip' + (state.qFilter === 'empty' ? ' on' : '') + '" onclick="setQFilter(&#39;empty&#39;)">مفيهوش حاجة (' + emptyN + ')</button>' : '') +
-    '<button class="chip' + (state.qFilter === 'all' ? ' on' : '') + '" onclick="setQFilter(&#39;all&#39;)">كل البوستات (' + allL.length + ')</button>' +
+  var bar = '<div class="qflt">' +
+      '<button class="qfl' + (state.qFilter === 'bad' ? ' on' : '') + '" onclick="setQFilter(&#39;bad&#39;)">مشاكل <b>' + badN + '</b></button>' +
+      '<button class="qfl' + (state.qFilter === 'wait' ? ' on' : '') + '" onclick="setQFilter(&#39;wait&#39;)">مستني <b>' + waitOnlyN + '</b></button>' +
+      '<button class="qfl' + (state.qFilter === 'run' ? ' on' : '') + '" onclick="setQFilter(&#39;run&#39;)">شغال <b>' + runN + '</b></button>' +
+      '<button class="qfl' + (state.qFilter === 'done' ? ' on' : '') + '" onclick="setQFilter(&#39;done&#39;)">خلص <b>' + doneOnlyN + '</b></button>' +
     '</div>' +
+    '<input id="qSearch" class="srchin" dir="auto" placeholder="دوّر برقم البوست أو اللينك أو الوجهة" value="' + esc(state.qSearch || '') + '" oninput="setQSearch(this.value)">' +
+    (noLed.length ? '<p class="note" style="margin:0 0 8px"><a href="#" onclick="setQFilter(&#39;noledger&#39;);return false" style="color:var(--bad)">' + noLed.length + ' اترفعوا من غير ما يتسجلوا</a></p>' : '') +
+    (state.qFilter === 'all' ? '' : '') +
     (state.qFilter === 'bad' && badN
       ? '<div class="qbulk"><button class="btn sm" onclick="retryAllFailed()">رجّع الفاشل كله (' + badN + ') بوجهة المصدر الصح</button>' +
         '<span class="qbulk-t">بيرجّعهم مستنيين بوجهة المصدر الحالية، وبعدها يبدأ التشغيل لوحده.</span></div>'
@@ -2841,7 +2865,7 @@ function renderQueue() {
     var reason = l.error || l.error_class || null;
     var srcObj = sourceForUrl(l.url);
     var srcName = srcObj ? (srcObj.title || srcObj.handle || srcObj.chat || '') : '';
-    return '<details class="qrow' + (failed ? ' qfail' : '') + '">' +
+    return '<details class="qrow' + (failed ? ' qfail' : '') + '"' + (failed ? ' open' : '') + '>' +
       '<summary><span class="tico">' + typeIcon(mediaOf(l) || l.type) + '</span>' +
         '<b class="qurl">' + (mediaLabel(l) ? '<span class="qtype">' + mediaLabel(l) + '</span> ' : '') + esc(rowLabel(l.url)) + '</b>' +
         '<span class="qsrc">' + esc(srcName || 'مصدر مش متسجل') + '</span>' +
@@ -2874,7 +2898,7 @@ function renderQueue() {
           : '<button class="btn sm" onclick="act(\'' + jsq(l.id) + '\',\'first\')">قدّم</button>') +
         '<button class="btn sm ghost" onclick="act(\'' + jsq(l.id) + '\',\'remove\')">شيل</button>' +
         '<button class="btn sm ghost" onclick="previewUrl(\'' + jsq(String(l.url || '').replace(/'/g, '')) + '\')">معاينة</button>' +
-        '<button class="btn sm ghost" onclick="openDest(\'' + jsq(l.id) + '\')">الوجهة' + (dname ? ' ▾' : ' ▾') + '</button>' +
+        '<button class="btn sm ghost" onclick="openDest(\'' + jsq(l.id) + '\')">غيّر الوجهة</button>' +
       '</div>' +
       (dname ? '<p class="srcline">الوجهة: ' + esc(dname) + '</p>' : '') +
     '</div></details>';
@@ -2883,7 +2907,7 @@ function renderQueue() {
   var doneN = allL.filter(function (l) { return stateAr(l.state) === 'اترفع'; }).length;
   box.innerHTML = bar + chain + '<div class="card qcard">' + rows + '</div>' +
     (pool.length > shown.length ? '<button class="mini" style="margin:10px auto;display:block" onclick="moreQ()">اعرض ' + (pool.length - shown.length) + ' كمان</button>' : '') +
-    (doneN ? '<button class="btn ghost" style="margin:14px 0 0" onclick="clearDone()">امسح اللي خلص (' + doneN + ')</button>' +
+    (doneN && state.qFilter === 'done' ? '<button class="btn ghost" style="margin:14px 0 0" onclick="clearDone()">امسح اللي خلص (' + doneN + ')</button>' +
              '<p class="note center" style="margin:6px 0 0">المسح بيشيل السطور من الطابور، مش بيمسح الملفات</p>' : '') +
     '<p class="note center">الأرقام دي متسجلة في ملف الطابور نفسه. اللي مش متسجل بيظهر «—» مش صفر.</p>';
   
@@ -2966,14 +2990,14 @@ function setTab(t) {
   if (t === 'ledger' && (!LEDGER.at || Date.now() - LEDGER.at > 20000)) loadLedger(true);
   render();
 }
-function openQueue(f) { pushNav(); state.qFilter = f || 'all'; state.qLimit = 40; state.view = 'queue'; render(); }
+function openQueue(f) { pushNav(); state.qFilter = f || 'all'; state.qFilterSet = !!f; state.qLimit = 40; state.view = 'queue'; render(); }
 function setQSearch(v) {
   state.qSearch = v;
   renderQueue();
   var el = q('#qSearch');
   if (el) { el.focus(); try { el.setSelectionRange(v.length, v.length); } catch (e) { } }
 }
-function setQFilter(f) { state.qFilter = f; state.qLimit = 40; render(); }
+function setQFilter(f) { state.qFilter = f; state.qFilterSet = true; state.qLimit = 40; render(); }
 function moreQ() { state.qLimit = (num(state.qLimit) || 40) + 40; renderQueue(); }
 function openSetup() { pushNav(); state.view = 'setup'; render(); }
 function openDetail(id) { pushNav(); state.detailId = id; state.view = 'detail'; render(); }
@@ -3146,15 +3170,27 @@ async function addLinks() {
 }
 
 async function toggleRun() {
-  var now = paused();
-  try { localStorage.setItem('tgcopy.paused', now ? '0' : '1'); } catch (e) { }
-  if (now && queuedCount() && configured()) {
-    // resuming: kick the oldest queued job
-    var oldest = links().filter(function (l) { return stateAr(l.state) === 'مستني'; }).sort(function (a, b) { return (a.seq || 0) - (b.seq || 0); })[0];
-    if (oldest) { try { await dispatch(oldest.id); } catch (e) { toast('التشغيل رجع، بس النداء فشل: ' + (e.text || 'خطأ')); } }
-  }
+  var wasPaused = paused();
+  var nowPaused = !wasPaused;
+  busy(true);
+  try {
+    if (configured()) {
+      await writeQueue(function (doc) {
+        doc.settings = (doc.settings && typeof doc.settings === 'object') ? doc.settings : {};
+        doc.settings.paused = nowPaused;
+        return doc;
+      }, nowPaused ? 'queue: pause sending' : 'queue: resume sending');
+    }
+    try { localStorage.setItem('tgcopy.paused', nowPaused ? '1' : '0'); } catch (e) { }
+    if (!nowPaused && queuedCount()) {
+      var oldest = links().filter(function (l) { return stateAr(l.state) === 'مستني'; }).sort(function (a, b) { return (a.seq || 0) - (b.seq || 0); })[0];
+      if (oldest) { try { await dispatch(oldest.id); } catch (e) { toast('الإرسال رجع، بس النداء فشل: ' + (e.text || 'خطأ')); } }
+    }
+    toast(nowPaused ? 'الإرسال وقف — اللي شغال دلوقتي هيكمّل' : 'الإرسال رجع شغال');
+  } catch (e) {
+    toast('مش قادر أوقف الإرسال على السيرفر: ' + ((e && e.text) || 'خطأ'));
+  } finally { busy(false); }
   render();
-  toast(paused() ? 'الصفحة وقفت الإرسال. الشغل اللي ابتدى بيكمّل.' : 'الصفحة رجعت تبعت التشغيل');
 }
 
 async function act(id, action, extra) {
