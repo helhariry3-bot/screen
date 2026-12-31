@@ -1976,7 +1976,7 @@ async function addSourcesFrom(parsed, type, dest) {
   return { added: added.length, dup: dup };
 }
 
-var PAGE_VER = 'v6h';
+var PAGE_VER = 'v6i';
 /* v3m: تنزيل كل ملفات الريبو — بيتبني في المتصفح من شجرة الريبو
    (الطريقة القديمة كانت بتحوّل لسيرفر تاني مش بيسمح للمتصفح، فكانت بتفشل دايمًا) */
 var CRC_TBL = (function () {
@@ -4730,6 +4730,7 @@ function opsPaint() {
   if (OPS2.seg === 'live') b.innerHTML = opsLiveHtml();
   else if (OPS2.seg === 'errors') b.innerHTML = opsErrorsHtml();
   else if (OPS2.seg === 'files') b.innerHTML = opsFilesHtml();
+  else if (OPS2.seg === 'fixes') b.innerHTML = opsFixesHtml();
   else b.innerHTML = opsLessonsHtml();
   opsArm();
 }
