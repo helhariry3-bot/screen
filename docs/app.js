@@ -1950,7 +1950,7 @@ async function addSourcesFrom(parsed, type, dest) {
   return { added: added.length, dup: dup };
 }
 
-var PAGE_VER = 'v5w';
+var PAGE_VER = 'v5x';
 /* v3m: تنزيل كل ملفات الريبو — بيتبني في المتصفح من شجرة الريبو
    (الطريقة القديمة كانت بتحوّل لسيرفر تاني مش بيسمح للمتصفح، فكانت بتفشل دايمًا) */
 var CRC_TBL = (function () {
@@ -2287,14 +2287,35 @@ function accountFromError(err, url) {
   if (!plat) return null;
   return { handle: m[1], platform: plat, url: profileUrl(plat, m[1]) };
 }
+function askBulkShort(url, target) {
+  state.bulkAsk = { url: String(url || ''), target: String(target || '') };
+  render();
+}
+function cancelBulkShort() {
+  state.bulkAsk = null;
+  render();
+}
+function startBulkShort() {
+  var a = state.bulkAsk || {};
+  state.bulkAsk = null;
+  if (!a.url) return;
+  downloadBulk(a.url, a.target || '');
+}
 function accountBtnHtml(url, err, target) {
   // زرار «نزّل الحساب كله» يظهر بس لما اللينك نفسه حساب (فيه @اسم).
   // قبل كده كنا بنستنتج الحساب من نص الخطأ، فلينك فيديو فشل كان بيعرض
   // «نزّل الحساب كله» — وده مش اللي هو عايزه.
   var a = profileOf(url);
   if (a && a.short) {
-    return '<button class="btn sm" style="margin-top:8px" onclick="downloadBulk(\'' + jsq(a.url) + '\',\'' + jsq(target || '') + '\')">' +
-        'نزّل الحساب كله وابعته</button>' +
+    var ask = state.bulkAsk;
+    if (ask && ask.url === a.url) {
+      return '<p class="note" style="margin:8px 0 0;color:#0e5f8a">ده لينك مختصر، فمش باين منه هو حساب ولا فيديو.<br>' +
+          'لو طلع حساب: هيتنزّل كل فيديوهاته وكل واحد يتبعت على الوجهة. لو طلع فيديو: هيتنزّل الفيديو لوحده.</p>' +
+        '<button class="btn sm" style="margin-top:8px" onclick="startBulkShort()">✅ أكمل ونزّل</button>' +
+        '<button class="btn sm ghost" style="margin-top:8px" onclick="cancelBulkShort()">✖️ إلغاء</button>';
+    }
+    return '<button class="btn sm" style="margin-top:8px" onclick="askBulkShort(\'' + jsq(a.url) + '\',\'' + jsq(target || '') + '\')">' +
+        'نزّل اللي في اللينك (حساب أو فيديو)</button>' +
       '<p class="note" style="margin:6px 0 0">ده لينك تيك توك مختصر، فمش باين منه اسم الحساب — التشغيل بيحلّه الأول، ولو طلع حساب بينزّل كل فيديوهاته، ولو طلع فيديو واحد بينزّل الفيديو.' +
       (target ? ' الوجهة: ' + esc(destName(target)) : ' الوجهة: الأساسية') + '.</p>' +
       '<button class="btn sm ghost" style="margin-top:8px" onclick="downloadAccount(\'' + jsq(a.url) + '\',\'' + jsq(target || '') + '\')">' +
@@ -2615,18 +2636,6 @@ function onChLink(v) {
   state.chLink = { v: String(v || '') };
   var el = cq('#chLinkOut');
   if (el) el.innerHTML = chLinkOutHtml(v);
-}
-function renderChLink() {
-  var el = cq('#chLinkOut');
-  if (!el) return;
-  var v = (cq('#chLinkIn') || {}).value || '';
-  if (!v.trim()) { el.innerHTML = ''; return; }
-  var r = channelLinkOf(v);
-  if (!r) { el.innerHTML = '<p class="note" style="color:var(--bad);margin:6px 0 0">مش عارف أطلّع قناة من اللينك ده. الصق رابط بوست من تليجرام.</p>'; return; }
-  el.innerHTML = '<p class="note" style="margin:6px 0 0">' + esc(r.kind) + '</p>' +
-    '<div class="paste-foot" style="margin-top:4px"><span class="cnt" dir="ltr" style="font-size:14px">' + esc(r.link) + '</span>' +
-    '<button class="mini pri" onclick="copyChLink()">انسخ</button></div>' +
-    (r.note ? '<p class="note" style="margin:6px 0 0">' + esc(r.note) + '</p>' : '');
 }
 async function copyChLink() {
   var v = (cq('#chLinkIn') || {}).value || '';
