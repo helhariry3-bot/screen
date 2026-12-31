@@ -1950,7 +1950,7 @@ async function addSourcesFrom(parsed, type, dest) {
   return { added: added.length, dup: dup };
 }
 
-var PAGE_VER = 'v5x';
+var PAGE_VER = 'v5z';
 /* v3m: تنزيل كل ملفات الريبو — بيتبني في المتصفح من شجرة الريبو
    (الطريقة القديمة كانت بتحوّل لسيرفر تاني مش بيسمح للمتصفح، فكانت بتفشل دايمًا) */
 var CRC_TBL = (function () {
@@ -2252,22 +2252,29 @@ function dupInfo(p) {
 /* كارت «اللي هيحصل»: كل سطر ونوعه والسبب لو اترفض — قبل أي طلب للسيرفر */
 /* ---------- لينك بيوصّل لحساب مش فيديو: نعرّفه ونعرض نزّل الحساب ---------- */
 function profileOf(u) {
+  // v5y: البروفايل الصريح بس. أي لينك فيه جزء زيادة بعد اسم الحساب
+  // (photo/123 · reel/abc · shorts/abc · posts/123 · videos/123 · permalink.php)
+  // هو عنصر واحد مش حساب — وقبل كده كان بيطلع زرار «نزّل الحساب كله»
+  // ويبعت لينك البروفايل، فالباك-إند ما يشوفش إنه كان عنصر واحد.
   var s = String(u || '').trim();
   if (!s) return null;
-  var h = '';
-  var plat = '';
-  // لينك تيك توك المختصر (vm./vt.tiktok.com) بيوصّل لحساب أو فيديو — مش بنعرف
-  // نحلّه من المتصفح (CORS)، فبنعتبره «حساب مستني حل» والباك-إند بيحلّه.
-  if (/^https?:\/\/(vm|vt)\.tiktok\.com\//i.test(s)) {
+  // لينكات تيك توك المختصرة: مش باين منها اسم حساب، والباك-إند بيحلّها.
+  if (/^https?:\/\/(vm|vt)\.tiktok\.com\//i.test(s) || /^https?:\/\/(www\.)?tiktok\.com\/t\//i.test(s)) {
     return { handle: '', platform: 'tiktok', url: s, short: true };
   }
-  var m = s.match(/tiktok\.com\/@([A-Za-z0-9._]+)/i);
-  if (m && !/\/video\/\d+/i.test(s)) { h = m[1]; plat = 'tiktok'; }
-  if (!h) { m = s.match(/instagram\.com\/([A-Za-z0-9._]+)/i); if (m && !/instagram\.com\/(p|reel|reels|tv|stories)\//i.test(s)) { h = m[1]; plat = 'instagram'; } }
-  if (!h) { m = s.match(/youtube\.com\/(?:@|c\/|user\/)([A-Za-z0-9._-]+)/i); if (m && !/youtube\.com\/watch/i.test(s)) { h = m[1]; plat = 'youtube'; } }
-  if (!h) { m = s.match(/facebook\.com\/([A-Za-z0-9._-]+)/i); if (m && !/facebook\.com\/(watch|videos|reel|photo|story)/i.test(s)) { h = m[1]; plat = 'facebook'; } }
-  if (!h) return null;
-  return { handle: h, platform: plat, url: profileUrl(plat, h) };
+  var m;
+  m = s.match(/tiktok\.com\/@([A-Za-z0-9._]+)\/?(?:[?#].*)?$/i);
+  if (m) return { handle: m[1], platform: 'tiktok', url: profileUrl('tiktok', m[1]) };
+  m = s.match(/instagram\.com\/([A-Za-z0-9._]+)\/?(?:[?#].*)?$/i);
+  if (m) return { handle: m[1], platform: 'instagram', url: profileUrl('instagram', m[1]) };
+  m = s.match(/youtube\.com\/(?:@|c\/|user\/)([A-Za-z0-9._-]+)(?:\/(?:videos|shorts))?\/?(?:[?#].*)?$/i);
+  if (m) return { handle: m[1], platform: 'youtube', url: profileUrl('youtube', m[1]) };
+  m = s.match(/facebook\.com\/([A-Za-z0-9._-]+)(?:\/videos)?\/?(?:[?#].*)?$/i);
+  // v5z: أسماء مش صفحات (watch/reel/share/groups/videos) وأي *.php = عنصر واحد مش حساب
+  if (m && !/\.php$/i.test(m[1]) && !/^(watch|reel|reels|share|groups|videos|photo|story)$/i.test(m[1])) {
+    return { handle: m[1], platform: 'facebook', url: profileUrl('facebook', m[1]) };
+  }
+  return null;
 }
 function profileUrl(plat, h) {
   if (plat === 'tiktok') return 'https://www.tiktok.com/@' + h;
