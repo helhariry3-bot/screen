@@ -1976,7 +1976,7 @@ async function addSourcesFrom(parsed, type, dest) {
   return { added: added.length, dup: dup };
 }
 
-var PAGE_VER = 'v6f';
+var PAGE_VER = 'v6g';
 /* v3m: تنزيل كل ملفات الريبو — بيتبني في المتصفح من شجرة الريبو
    (الطريقة القديمة كانت بتحوّل لسيرفر تاني مش بيسمح للمتصفح، فكانت بتفشل دايمًا) */
 var CRC_TBL = (function () {
@@ -4692,7 +4692,7 @@ function opsStopTimer() {
 function renderOps() {
   var box = q('#opsTabBox');
   if (!box) return;
-  var segs = [['live', 'حي'], ['errors', 'أخطاء'], ['files', 'ملفات'], ['lessons', 'دروس']];
+  var segs = [['live', 'حي'], ['errors', 'أخطاء'], ['files', 'ملفات'], ['lessons', 'دروس'], ['fixes', 'إصلاحات']];
   var h = '<div class="seg">';
   for (var i = 0; i < segs.length; i++) {
     h += '<button class="' + (OPS2.seg === segs[i][0] ? 'on' : '') + '" onclick="opsSeg(\'' + segs[i][0] + '\')">' + segs[i][1] + '</button>';
@@ -4712,6 +4712,7 @@ function opsSeg(s) {
 function opsLoadSeg() {
   if (!configured()) { opsFail('مفيش توكن محفوظ. افتح الإعدادات وحط التوكن الأول.'); return; }
   if (OPS2.seg === 'lessons') return opsLoadLessons();
+  if (OPS2.seg === 'fixes') return opsLoadFixes();
   if (OPS2.seg === 'files') return OPS2.file ? opsPaint() : opsLoadTree();
   // تبويب الأخطاء محتاج الدروس عشان يعلّم «اتكرر» — بنحمّلها مرة واحدة
   if (OPS2.seg === 'errors' && !OPS2.lessons) return opsLoadLessons().then(function () { return opsLoadStatus(false); });
@@ -5050,6 +5051,57 @@ async function opsSaveFile() {
   } catch (e) {
     toast('الحفظ فشل: ' + (e && e.message ? e.message : e));
   }
+}
+
+
+/* ---------- إصلاحات (docs/FIXES.md) ---------- */
+async function opsLoadFixes(force) {
+  if (OPS2.fixes && !force) return opsPaint();
+  var b = q('#opsBody');
+  if (b) b.innerHTML = '<div class="card"><p class="note" style="margin:0">بيقرأ FIXES.md…</p></div>';
+  try {
+    var f = await opsReadFile('docs/FIXES.md');
+    OPS2.fixes = opsParseFixes(f.text || '');
+    OPS2.err = '';
+  } catch (e) {
+    OPS2.err = 'مفيش docs/FIXES.md في الريبو، أو القراءة فشلت.';
+    OPS2.fixes = { sections: [], count: 0 };
+  }
+  opsPaint();
+}
+
+function opsParseFixes(text) {
+  var lines = String(text || '').split('\n'), secs = [], cur = null, count = 0;
+  for (var i = 0; i < lines.length; i++) {
+    var ln = lines[i];
+    var h = ln.match(/^##\s+(.+?)\s*$/);
+    if (h) { cur = { title: h[1], items: [] }; secs.push(cur); continue; }
+    var it = ln.match(/^\s*[-*]\s+(.+)$/);
+    if (it) {
+      if (!cur) { cur = { title: 'عام', items: [] }; secs.push(cur); }
+      cur.items.push(it[1]);
+      count++;
+    }
+  }
+  return { sections: secs, count: count };
+}
+
+function opsFixesHtml() {
+  var F = OPS2.fixes;
+  if (!F) return '<div class="card"><p class="note" style="margin:0">' + esc(OPS2.err || 'بيقرأ…') + '</p></div>';
+  if (!F.count) return '<div class="card"><p class="note" style="margin:0">' + esc(OPS2.err || 'FIXES.md فاضي.') + '</p></div>';
+  var h = '<div class="card"><div class="card-h"><label>' + F.count + ' إصلاح في ' + F.sections.length + ' فئات</label>' +
+          '<button class="mini" onclick="opsLoadFixes(true)">تحديث</button></div>';
+  for (var i = 0; i < F.sections.length; i++) {
+    var sec = F.sections[i];
+    if (!sec.items.length) continue;
+    h += '<div style="margin:10px 0 4px"><b>' + esc(sec.title) + '</b> <span class="cnt">' + sec.items.length + '</span></div>';
+    for (var k = 0; k < sec.items.length; k++) {
+      h += '<div class="errrow"><div class="md">' + opsMd('- ' + sec.items[k]) + '</div></div>';
+    }
+  }
+  h += '</div>';
+  return h;
 }
 
 /* ---------- دروس ---------- */
