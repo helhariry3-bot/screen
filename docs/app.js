@@ -1887,7 +1887,7 @@ async function addSourcesFrom(parsed, type, dest) {
   return { added: added.length, dup: dup };
 }
 
-var PAGE_VER = 'v5n';
+var PAGE_VER = 'v5p';
 /* v3m: تنزيل كل ملفات الريبو — بيتبني في المتصفح من شجرة الريبو
    (الطريقة القديمة كانت بتحوّل لسيرفر تاني مش بيسمح للمتصفح، فكانت بتفشل دايمًا) */
 var CRC_TBL = (function () {
@@ -2433,8 +2433,8 @@ function renderCompose() {
   }).join('');
   var destField = (destChips ? '<div class="chips" style="flex-wrap:wrap;gap:6px;margin-bottom:8px">' + destChips + '</div>' : '') +
     '<label class="fld"><span>أو اكتب وجهة تانية</span>' +
-    '<input id="destInput" dir="auto" list="destList" oninput="onDraft(\'dest\', resolveDestName(this.value))" value="' + esc(d.dest ? (DEST_NAMES[String(d.dest)] || d.dest) : '') + '" placeholder="' + (dests.length ? esc(destName(dests[0])) : 'اسم القناة أو المجموعة') + '">' +
-    '<datalist id="destList">' + destOpts + '</datalist></label>' +
+    '<input id="destInput" dir="auto" oninput="onDraft(\'dest\', resolveDestName(this.value))" value="' + esc(d.dest ? (DEST_NAMES[String(d.dest)] || d.dest) : '') + '" placeholder="' + (dests.length ? esc(destName(dests[0])) : 'اسم القناة أو المجموعة') + '">' +
+    '</label>' +
     '<p class="note" id="destNow" style="margin:6px 0 0">' + destNowText() + '</p>';
 
   var sourcesHtml = '';
@@ -2449,7 +2449,8 @@ function renderCompose() {
       '<p class="srcline" id="typeHint" style="margin:6px 0 0"></p>' +
     '</div>' +
     '<div id="parseCard"></div>' +
-    '<div class="card"><div class="card-h"><label>نوع الملفات</label><span class="hint">نوع واحد لكل لينك</span></div>' +
+    '<div class="card">' + chLinkBoxHtml() + '</div>' +
+    '<div class="card"><div class="card-h"><label>نوع الملفات</label><span class="hint">اختار نوع أو أكتر — كل نوع بيبقى مهمة لوحده</span></div>' +
       '<div class="chips" id="chipsRow">' + chips + '</div></div>' +
     // «المدى» مالهاش معنى في تبويب المواقع (مفيش ترتيب بوستات) — بتظهر في تليجرام بس
     (isTg ? '<div class="card"><div class="card-h"><label>المدى</label><span class="hint">ترتيب الأحدث: ١ = الأحدث</span></div>' +
@@ -2458,9 +2459,10 @@ function renderCompose() {
         '<label class="fld"><span>لرقم</span><input id="rangeTo" dir="ltr" inputmode="numeric" placeholder="الآخر" value="' + esc(String(d.to || '')) + '" oninput="onRange(this)"></label>' +
       '</div>' +
       '<p class="note" style="margin:6px 0 0">سيبتها فاضية = الكل. حطّيت رقم واحد بس = من الرقم ده لآخره.</p></div>' : '') +
-    '<div class="card"><div class="card-h"><label>الوجهة</label></div>' + destField + '</div>' +
+    '<div class="card"><div class="card-h"><label>الوجهة</label>' +
+      '<button class="mini pri" onclick="openDest(null,\'draft\')">اختار من الليستة (' + ((dests || []).length) + ')</button></div>' + destField + '</div>' +
     (d.dest ? '<div class="card"><div class="card-h"><label>تعليق الوجهة</label><span class="hint">اللي هينزل مع كل بوست</span></div>' + captionEditorHtml(d.dest) + '</div>' : '') +
-    '<div class="card">' + chLinkBoxHtml() + capsScreenHtml() + '</div>' +
+    '<div class="card">' + capsScreenHtml() + '</div>' +
     sourcesHtml;
 
   renderRun(isTg);
@@ -2490,7 +2492,7 @@ function channelLinkOf(u) {
   return null;
 }
 function chLinkBoxHtml() {
-  return '<details class="iss" style="margin-top:10px"><summary style="cursor:pointer">رابط بوست ← رابط قناة</summary>' +
+  return '<details class="iss" open style="margin-top:0"><summary style="cursor:pointer;font-weight:700">رابط بوست ← رابط قناة</summary>' +
     '<label class="fld" style="margin-top:8px"><span>الصق رابط البوست</span>' +
     '<input id="chLinkIn" dir="ltr" placeholder="https://t.me/c/3776927628/5590 أو @name" oninput="renderChLink()"></label>' +
     '<div id="chLinkOut"></div></details>';
@@ -2531,7 +2533,7 @@ function capsScreenHtml() {
       '<div class="paste-foot" style="margin-top:4px"><span class="cnt" dir="ltr">' + esc(k) + '</span>' +
       '<button class="mini pri" onclick="saveCapRow(this)" data-dest="' + esc(k) + '">حفظ</button></div></div>';
   }).join('');
-  return '<details class="iss" style="margin-top:10px"><summary style="cursor:pointer">كل تعليقات الوجهات (' + dests.length + ')</summary>' +
+  return '<details class="iss" open style="margin-top:10px"><summary style="cursor:pointer;font-weight:700">كل تعليقات الوجهات (' + dests.length + ')</summary>' +
     '<p class="note" style="margin:8px 0 0">سيب الخانة فاضية = مفيش تعليق خاص بالوجهة دي، والبوت يستخدم تعليق البوست الأصلي.</p>' +
     '<div style="margin-top:8px">' + (rows || '<p class="note">مفيش وجهات متسجلة لسه.</p>') + '</div></details>';
 }
@@ -3274,12 +3276,14 @@ function busy(on) {
 
 /* destination sheet */
 var destTarget = null;
-function openDest(id) {
+var destMode = 'job';
+function openDest(id, mode) {
+  destMode = mode || 'job';
   destTarget = id || null;
   document.body.classList.add('sheetOn');
   var list = destinations();
   var l = links().filter(function (x) { return x.id === destTarget; })[0];
-  var current = l ? destinationName(l) : null;
+  var current = destMode === 'draft' ? String(curDraft().dest || '') : (l ? destinationName(l) : null);
   q('#destSheetList').innerHTML = list.length ? list.map(function (d) {
     var nm = destLabelOf(d);
     return '<li class="dest-row' + (d === current ? ' on' : '') + '" onclick="pickDestRow(this)" data-v="' + esc(d) + '"><span class="rd"></span><div class="row-main"><b dir="ltr" style="text-align:left">' + esc(d) + '</b>' +
@@ -3303,7 +3307,17 @@ function pickDestRow(el) {
 function closeDest() { q('#destWrap').classList.remove('on'); document.body.classList.remove('sheetOn'); }
 async function saveDest() {
   var v = q('#destInput2').value.trim();
+  var mode = destMode;
   closeDest();
+  if (mode === 'draft') {
+    if (!v) { toast('اختار وجهة أو اكتبها'); return; }
+    var d = curDraft();
+    d.dest = resolveDestName(v);
+    saveDraft();
+    renderCompose();
+    toast('الوجهة: ' + destName(d.dest));
+    return;
+  }
   if (!destTarget) return;
   if (!v) { toast('اكتب اسم الوجهة'); return; }
   await act(destTarget, 'dest', v);
