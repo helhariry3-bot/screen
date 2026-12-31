@@ -314,9 +314,22 @@ async function repoVisible() {
   return { ok: false, error: ghError(r, body) };
 }
 
+/* 304 = الملف ما اتغيرش: ما بيتحسبش من حد الطلبات ولا بيتنزل تاني */
+var ETAG = {};
+async function ghCached(url) {
+  var h = ghHeaders(), c = ETAG[url];
+  if (c && c.auth === cfg.token) h['If-None-Match'] = c.etag;
+  var r = await fetch(url, { headers: h, cache: 'no-store' });
+  if (r.status === 304 && c) return { ok: true, status: 200, json: async function () { return Object.assign({}, c.body); } };
+  if (!r.ok) return r;
+  var body = await fillBlob(await r.json()), tag = r.headers.get('ETag');
+  if (tag) ETAG[url] = { etag: tag, body: body, auth: cfg.token };
+  return { ok: true, status: r.status, json: async function () { return Object.assign({}, body); } };
+}
+
 async function readQueue() {
   var url = cfg.api + '/repos/' + cfg.repo + '/contents/' + cfg.path.split('/').map(encodeURIComponent).join('/') + '?ref=' + encodeURIComponent(cfg.branch);
-  var r = await fetch(url, { headers: ghHeaders(), cache: 'no-store' });
+  var r = await ghCached(url);
   if (r.status === 404) {
     var repo = await repoVisible();
     if (!repo.ok) throw repo.error;
@@ -572,7 +585,7 @@ async function loadLedger(force) {
   LEDGER.busy = true;
   try {
     var url = cfg.api + '/repos/' + cfg.repo + '/contents/' + LEDGER_PATH + '?ref=' + encodeURIComponent(cfg.branch);
-    var r = await fetch(url, { headers: ghHeaders(), cache: 'no-store' });
+    var r = await ghCached(url);
     if (r.status === 404) { LEDGER.data = { entries: [] }; LEDGER.err = null; }
     else {
       var body = await r.json().catch(function () { return null; });
@@ -800,12 +813,12 @@ function queuedCount() { return links().filter(function (l) { return stateAr(l.s
 var SYNC_REQ_PATH = 'sync-request.json';
 var SYNC_DESTS_PATH = 'destinations.json';
 
-async function requestSync() {
+async function requestSync(force) {
   if (!configured()) return;
   try {
     var last = parseInt(localStorage.getItem('tgcopy.syncReq') || '0', 10) || 0;
     var now = Math.floor(Date.now() / 1000);
-    if (now - last < 90) return;              // مش أكتر من طلب كل ٩٠ ثانية
+    if (!force && now - last < 600) return;    // تلقائي كل ١٠ دقايق، والزرار في أي وقت
     localStorage.setItem('tgcopy.syncReq', String(now));
     var base = cfg.api + '/repos/' + cfg.repo + '/contents/' + SYNC_REQ_PATH;
     var r = await fetch(base + '?ref=' + encodeURIComponent(cfg.branch), { headers: ghHeaders(), cache: 'no-store' });
@@ -820,11 +833,11 @@ async function requestSync() {
   } catch (e) { /* المزامنة مش حرجة — الصفحة بتشتغل من غيرها */ }
 }
 
-async function loadRepoDests() {
+async function loadRepoDests(noRender) {
   if (!configured()) return;
   try {
     var url = cfg.api + '/repos/' + cfg.repo + '/contents/' + SYNC_DESTS_PATH + '?ref=' + encodeURIComponent(cfg.branch);
-    var r = await fetch(url, { headers: ghHeaders(), cache: 'no-store' });
+    var r = await ghCached(url);
     if (!r.ok) { state.repoDests = []; return; }
     var body = await r.json();
     body = await fillBlob(body);
@@ -835,7 +848,7 @@ async function loadRepoDests() {
       if (d && d.id != null && d.name) DEST_NAMES[String(d.id)] = String(d.name);
     });
   } catch (e) { state.repoDests = []; }
-  if (state.view === 'telegram' || state.view === 'sites') { try { renderCompose(); } catch (e) { } }
+  if (!noRender && (state.view === 'telegram' || state.view === 'sites')) { try { renderCompose(); } catch (e) { } }
 }
 
 function destinations() {
@@ -1152,15 +1165,30 @@ function qKeyChat(k) {
   return '';
 }
 
+/* فهرس واحد للطابور: جزء من الرابط ← اللينكات، بدل لفّة كاملة لكل مصدر */
+var IDX = { data: null, map: null };
+function linksFor(keys) {
+  if (IDX.data !== state.data || !IDX.map) {
+    var map = new Map();
+    links().forEach(function (l) {
+      new Set(String(l.url || '').split('/').slice(1, -1)).forEach(function (seg) {
+        if (!map.has(seg)) map.set(seg, []);
+        map.get(seg).push(l);
+      });
+    });
+    IDX = { data: state.data, map: map };
+  }
+  var out = new Set();
+  keys.forEach(function (k) { (IDX.map.get(k.slice(1, -1)) || []).forEach(function (l) { out.add(l); }); });
+  return Array.from(out);
+}
+
 function liveFailCount(x) {
   var keys = [];
   if (x.handle) keys.push('/' + String(x.handle).replace(/^@/, '') + '/');
   if (x.chat) keys.push('/' + String(x.chat).replace(/^-100/, '') + '/');
   if (!keys.length) return 0;
-  return links().filter(function (l) {
-    var u = String(l.url || ''), hit = false;
-    for (var i = 0; i < keys.length; i++) { if (u.indexOf(keys[i]) > -1) { hit = true; break; } }
-    if (!hit) return false;
+  return linksFor(keys).filter(function (l) {
     var a = stateAr(l.state);
     return (a === 'فشل' || a === 'محجوب') && !noMedia(l);
   }).length;
@@ -1173,11 +1201,7 @@ function liveCounts(x) {
   if (!keys.length) return null;
   var done = 0, failed = 0, queued = 0, last = null, other = {}, otherN = 0;
   var want = String(x.target || '').trim();
-  links().forEach(function (l) {
-    var u = String(l.url || '');
-    var hit = false;
-    for (var i = 0; i < keys.length; i++) { if (u.indexOf(keys[i]) > -1) { hit = true; break; } }
-    if (!hit) return;
+  linksFor(keys).forEach(function (l) {
     var st = stateAr(l.state);
     if (st === 'اترفع') {
       // «اتنشر» معناها اتنشر في الوجهة المتفق عليها — اللي راح وجهة تانية بيتحسب لوحده
@@ -1593,18 +1617,51 @@ async function runSource(id, dry) {
 }
 
 /* تحديث هادي كل ٤٠ ثانية: من غير ما تقفل شيت أو تقاطع كتابة، ومن غير ما تلفّ وتعيد الرسم لو مفيش جديد */
-var AUTO = { t: null, last: '' };
+var AUTO = { t: null, last: '', at: 0, slow: 0 };
 function autoTick() {
   if (document.visibilityState !== 'visible') return;
   if (document.body.classList.contains('sheetOn')) return;
-  if (['telegram', 'queue', 'ledger'].indexOf(state.view) === -1) return;
+  if (['telegram', 'sites', 'queue', 'ledger'].indexOf(state.view) === -1) return;
+  if (/^(INPUT|TEXTAREA)$/.test((document.activeElement || {}).tagName || '')) return;
   if (state.loading) return;
-  load(false);
-  if (state.view === 'ledger') loadLedger(true);
+  var every = (BULK.at && !BULK.done) ? 15000 : (state.data && runState() === 'running' ? 20000 : 40000);
+  if (Date.now() - AUTO.at < every - 1000) return;
+  AUTO.at = Date.now();
+  load(false, true);
+  if (Date.now() - AUTO.slow >= 60000) {
+    AUTO.slow = Date.now();
+    loadLedger(true);
+    if (state.view === 'telegram') loadSources(true).then(renderFixedSources);
+  }
+}
+function onReturn() {
+  if (document.visibilityState !== 'visible') return;
+  if (Date.now() - AUTO.at > 5000) AUTO.at = 0;
+  autoTick();
+  if (BULK.at && !BULK.done) pollBulk();
+  checkNewVersion();
+}
+/* نسخة أحدث على السيرفر؟ افتحها من غير ما تستنى الكاش */
+async function checkNewVersion() {
+  try {
+    var r = await fetch(location.pathname + '?check=' + Date.now(), { cache: 'no-store' });
+    var m = r.ok && (await r.text()).match(/app\.js\?v=([\w.]+)/);
+    if (!m || m[1] === PAGE_VER) return;
+    var u = new URL(location.href);
+    if (u.searchParams.get('v') === m[1]) return;      // جربناها قبل كده — من غير لفّة
+    if (/^(INPUT|TEXTAREA)$/.test((document.activeElement || {}).tagName || '')) return;
+    u.searchParams.set('v', m[1]);
+    location.replace(u.toString());
+  } catch (e) { }
 }
 function startAuto() {
   if (AUTO.t) return;
-  AUTO.t = setInterval(autoTick, 40000);
+  AUTO.t = setInterval(autoTick, 5000);
+  AUTO.at = Date.now();
+  document.addEventListener('visibilitychange', onReturn);
+  window.addEventListener('focus', onReturn);
+  restoreBulk();
+  checkNewVersion();
 }
 
 function refreshQueueSoon() {
@@ -1893,7 +1950,7 @@ async function addSourcesFrom(parsed, type, dest) {
   return { added: added.length, dup: dup };
 }
 
-var PAGE_VER = 'v5u';
+var PAGE_VER = 'v5w';
 /* v3m: تنزيل كل ملفات الريبو — بيتبني في المتصفح من شجرة الريبو
    (الطريقة القديمة كانت بتحوّل لسيرفر تاني مش بيسمح للمتصفح، فكانت بتفشل دايمًا) */
 var CRC_TBL = (function () {
@@ -2199,6 +2256,11 @@ function profileOf(u) {
   if (!s) return null;
   var h = '';
   var plat = '';
+  // لينك تيك توك المختصر (vm./vt.tiktok.com) بيوصّل لحساب أو فيديو — مش بنعرف
+  // نحلّه من المتصفح (CORS)، فبنعتبره «حساب مستني حل» والباك-إند بيحلّه.
+  if (/^https?:\/\/(vm|vt)\.tiktok\.com\//i.test(s)) {
+    return { handle: '', platform: 'tiktok', url: s, short: true };
+  }
   var m = s.match(/tiktok\.com\/@([A-Za-z0-9._]+)/i);
   if (m && !/\/video\/\d+/i.test(s)) { h = m[1]; plat = 'tiktok'; }
   if (!h) { m = s.match(/instagram\.com\/([A-Za-z0-9._]+)/i); if (m && !/instagram\.com\/(p|reel|reels|tv|stories)\//i.test(s)) { h = m[1]; plat = 'instagram'; } }
@@ -2230,6 +2292,14 @@ function accountBtnHtml(url, err, target) {
   // قبل كده كنا بنستنتج الحساب من نص الخطأ، فلينك فيديو فشل كان بيعرض
   // «نزّل الحساب كله» — وده مش اللي هو عايزه.
   var a = profileOf(url);
+  if (a && a.short) {
+    return '<button class="btn sm" style="margin-top:8px" onclick="downloadBulk(\'' + jsq(a.url) + '\',\'' + jsq(target || '') + '\')">' +
+        'نزّل الحساب كله وابعته</button>' +
+      '<p class="note" style="margin:6px 0 0">ده لينك تيك توك مختصر، فمش باين منه اسم الحساب — التشغيل بيحلّه الأول، ولو طلع حساب بينزّل كل فيديوهاته، ولو طلع فيديو واحد بينزّل الفيديو.' +
+      (target ? ' الوجهة: ' + esc(destName(target)) : ' الوجهة: الأساسية') + '.</p>' +
+      '<button class="btn sm ghost" style="margin-top:8px" onclick="downloadAccount(\'' + jsq(a.url) + '\',\'' + jsq(target || '') + '\')">' +
+        'أو ضيف اللي فيه للطابور بس</button>';
+  }
   if (!a) {
     var guess = accountFromError(err, url);
     if (guess) return '<p class="note" style="margin:8px 0 0">الخطأ بيقول إن اللينك وصّل لحساب <bdi dir="ltr">@' + esc(guess.handle) + '</bdi> مش لفيديو. افتح الفيديو في تيك توك، دوس «مشاركة» ← «نسخ الرابط»، والصق اللينك الصح.</p>';
@@ -2274,6 +2344,19 @@ async function findBulkRun() {
   } catch (e) { /* المتابعة مش حرجة */ }
   return null;
 }
+/* المتابعة بتتحفظ، فتحديث الصفحة أو قفلها ما بيضيّعهاش */
+function saveBulk() {
+  try {
+    if (BULK.done) localStorage.removeItem('tgcopy.bulk');
+    else localStorage.setItem('tgcopy.bulk', JSON.stringify({ at: BULK.at, url: BULK.url, runId: BULK.runId }));
+  } catch (e) { }
+}
+function restoreBulk() {
+  try {
+    var b = JSON.parse(localStorage.getItem('tgcopy.bulk') || 'null');
+    if (b && b.at && Date.now() - b.at < 6 * 3600000) { BULK.at = b.at; BULK.url = b.url; BULK.runId = b.runId; pollBulk(); }
+  } catch (e) { }
+}
 async function pollBulk() {
   if (!BULK.at || BULK.busy || BULK.done) return;
   BULK.busy = true;
@@ -2283,7 +2366,7 @@ async function pollBulk() {
     if (!BULK.runId) {
       var run0 = await findBulkRun();
       if (run0) BULK.runId = String(run0.id);
-      else { setTimeout(pollBulk, 15000); return; }
+      else { return; }
     }
     var st = await bulkStatus();
     if (st && String(st.run_id || '') === String(BULK.runId)) {
@@ -2296,7 +2379,6 @@ async function pollBulk() {
       }
       await load(false);
       toast('شغال: ' + (st.done || 0) + ' من ' + (st.total || 0));
-      setTimeout(pollBulk, 15000);
       return;
     }
     var run = await findBulkRun();
@@ -2306,9 +2388,13 @@ async function pollBulk() {
       toast(run.conclusion === 'success' ? 'التشغيل خلص — شوف السجل' : 'التشغيل خلص وفيه فشل — التفاصيل في صفحة التشغيل');
       return;
     }
-    setTimeout(pollBulk, 15000);
   } catch (e) { /* المتابعة مش حرجة */ }
-  finally { BULK.busy = false; }
+  finally {
+    BULK.busy = false;
+    saveBulk();
+    clearTimeout(BULK.timer);
+    if (!BULK.done && Date.now() - BULK.at < 6 * 3600000) BULK.timer = setTimeout(pollBulk, 10000);
+  }
 }
 async function downloadBulk(profUrl, target) {
   if (!configured()) { openSetup(); return; }
@@ -2322,6 +2408,7 @@ async function downloadBulk(profUrl, target) {
     if (r.status === 404) throw { text: 'ملف bulk.yml مش في الريبو — ارفعه الأول' };
     if (!(r.status === 204 || r.ok)) throw ghError(r, await r.json().catch(function () { return null; }));
     BULK.at = Date.now(); BULK.url = profUrl; BULK.done = false; BULK.last = null; BULK.runId = null;
+    saveBulk();
     toast('التشغيل اتبعت — بينزّل الحساب كله ويبعته في نفس التشغيل');
     setTimeout(pollBulk, 20000);
   } catch (e) {
@@ -2404,7 +2491,9 @@ function renderParseCard() {
     } else if (p.kind === 'web') {
       var prof = profileOf(p.raw);
       sub = prof
-        ? 'حساب مش فيديو (' + esc(prof.handle) + ') · الوجهة: ' + esc(destTxt) + '<br>' + accountBtnHtml(p.raw, '', dest)
+        ? (prof.short
+            ? 'لينك مختصر — بيتحل لحساب أو فيديو · الوجهة: ' + esc(destTxt) + '<br>' + accountBtnHtml(p.raw, '', dest)
+            : 'حساب مش فيديو (' + esc(prof.handle) + ') · الوجهة: ' + esc(destTxt) + '<br>' + accountBtnHtml(p.raw, '', dest))
         : 'لينك موقع · ' + (type ? typeLabel(type) : 'النوع لسه') + ' · الوجهة: ' + esc(destTxt);
     } else {
       sub = esc(p.reason || 'مرفوض');
@@ -2448,7 +2537,8 @@ function renderCompose() {
     '<label class="fld"><span>أو اكتب وجهة تانية</span>' +
     '<input id="destInput" dir="auto" oninput="onDraft(\'dest\', resolveDestName(this.value))" value="' + esc(d.dest ? (DEST_NAMES[String(d.dest)] || d.dest) : '') + '" placeholder="' + (dests.length ? esc(destName(dests[0])) : 'اسم القناة أو المجموعة') + '">' +
     '</label>' +
-    '<p class="note" id="destNow" style="margin:6px 0 0">' + destNowText() + '</p>';
+    '<p class="note" id="destNow" style="margin:6px 0 0">' + destNowText() + '</p>' +
+    '<button class="mini" style="margin-top:6px" onclick="refreshDests()">حدّث الوجهات</button>';
 
   var sourcesHtml = '';
 
@@ -2524,9 +2614,20 @@ function chLinkBoxHtml() {
 function onChLink(v) {
   state.chLink = { v: String(v || '') };
   var el = cq('#chLinkOut');
-  if (el) el.innerHTML = chLinkOutHtml(v);   // بنحدّث النتيجة بس، الخانة ما تتبنيش تاني
+  if (el) el.innerHTML = chLinkOutHtml(v);
 }
-function renderChLink() { var el = cq('#chLinkIn'); onChLink(el ? el.value : ''); }
+function renderChLink() {
+  var el = cq('#chLinkOut');
+  if (!el) return;
+  var v = (cq('#chLinkIn') || {}).value || '';
+  if (!v.trim()) { el.innerHTML = ''; return; }
+  var r = channelLinkOf(v);
+  if (!r) { el.innerHTML = '<p class="note" style="color:var(--bad);margin:6px 0 0">مش عارف أطلّع قناة من اللينك ده. الصق رابط بوست من تليجرام.</p>'; return; }
+  el.innerHTML = '<p class="note" style="margin:6px 0 0">' + esc(r.kind) + '</p>' +
+    '<div class="paste-foot" style="margin-top:4px"><span class="cnt" dir="ltr" style="font-size:14px">' + esc(r.link) + '</span>' +
+    '<button class="mini pri" onclick="copyChLink()">انسخ</button></div>' +
+    (r.note ? '<p class="note" style="margin:6px 0 0">' + esc(r.note) + '</p>' : '');
+}
 async function copyChLink() {
   var v = (cq('#chLinkIn') || {}).value || '';
   var r = channelLinkOf(v);
@@ -2694,14 +2795,6 @@ function syncFoot() {
     (state.view === 'telegram' && w && !w.open);
   if (f) f.style.display = hide ? 'none' : '';
 }
-
-/* تحديث حالة الطابور من غير إعادة رسم الصفحة (عشان الكتابة ما تتقطعش) */
-setInterval(async function () {
-  if (document.hidden || state.view !== 'telegram' || !configured() || !state.data) return;
-  if (runState() !== 'running' && !(queuedCount() && !paused())) return;
-  try { state.data = await readQueue(); state.error = null; } catch (e) { state.error = e; }
-  renderRun(true);
-}, 20000);
 
 function renderFoot() {
   var btn = q('#footBtn'), sub = q('#footSub'), add = q('#footAdd');
@@ -3382,19 +3475,34 @@ function toast(msg) {
 }
 
 /* load */
-async function load(showToast) {
+var LOADING = false;
+async function load(showToast, silent) {
   if (!configured()) { state.view = 'setup'; render(); return; }
-  busy(true); state.error = null;
+  if (silent && LOADING) return;
+  LOADING = true;
+  var before = state.sha + '|' + JSON.stringify(state.repoDests), had = state.data, changed = true;
+  if (!silent) { busy(true); state.error = null; }
   try {
-    state.data = await readQueue();
-    requestSync();                 // بنطلب من البوت يحدّث وجهاته (مرة كل ٩٠ ثانية)
-    await loadRepoDests();         // وبنستناها تتحمّل قبل الرسم عشان القايمة تبان من أول مرة
+    requestSync();
+    var both = await Promise.all([readQueue(), loadRepoDests(true)]);
+    changed = !had || !!state.error || before !== state.sha + '|' + JSON.stringify(state.repoDests);
+    if (changed) state.data = both[0];
+    state.error = null;
   } catch (e) {
-    state.error = e;
-    state.data = null;
-  } finally { busy(false); render(); }
+    if (!silent) { state.error = e; state.data = null; }   // التحديث الصامت ما يمسحش الشاشة
+    else changed = false;
+  } finally {
+    LOADING = false;
+    if (!silent) busy(false);
+    if (!silent || changed) render();
+  }
   if (showToast && !state.error) toast('الاتصال شغال');
   startAuto();
+}
+async function refreshDests() {
+  toast('بطلب تحديث الوجهات…');
+  await requestSync(true);
+  setTimeout(function () { load(false, true); }, 30000);
 }
 
 
