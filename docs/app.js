@@ -61,6 +61,12 @@ function esc(s) {
     return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
   });
 }
+// قيمة جوّه onclick: السلسلة بتعدّي HTML (بيفكّ الكيانات) وبعدها JS، فلازم الاقتباس
+// يتهرب بشرطة مائلة — من غيرها قيمة فيها ' تكسر السلسلة وتنفّذ كود، والتوكن في
+// localStorage على نفس الصفحة.
+function jsq(v) {
+  return esc(String(v == null ? '' : v)).replace(/\\/g, '\\\\').replace(/&#39;/g, "\\'");
+}
 function isNum(v) { return typeof v === 'number' && isFinite(v); }
 function num(v) { return isNum(v) ? v : (typeof v === 'string' && v.trim() !== '' && isFinite(+v) ? +v : null); }
 
@@ -264,6 +270,15 @@ function b64decode(b64) {
 }
 
 /* ---------- GitHub API ---------- */
+/* فوق ١ ميجا الـcontents API بيرجّع content فاضي — بنجيبه من الـblob */
+async function fillBlob(body) {
+  if (!body || body.content || !body.sha || body.encoding !== 'none') return body;
+  var r = await fetch(cfg.api + '/repos/' + cfg.repo + '/git/blobs/' + body.sha, { headers: ghHeaders(), cache: 'no-store' });
+  var b = await r.json().catch(function () { return null; });
+  if (!r.ok || !b) throw ghError(r, b);
+  body.content = b.content;
+  return body;
+}
 function ghHeaders() {
   return {
     'Authorization': 'Bearer ' + cfg.token,
@@ -309,6 +324,7 @@ async function readQueue() {
   }
   var body = await r.json().catch(function () { return null; });
   if (!r.ok) throw ghError(r, body);
+  body = await fillBlob(body);
   if (!body || !body.content) throw { kind: 'shape', text: 'الملف موجود بس مش مقروء كملف JSON.' };
   state.sha = body.sha;
   state.missing = false;
@@ -332,12 +348,49 @@ var DEST_NAMES = {
 function destOverrides() {
   try { return JSON.parse(localStorage.getItem('tgcopy.destnames') || '{}') || {}; } catch (e) { return {}; }
 }
+/* أسماء الوجهات الصح محفوظة في الريبو (dest-aliases.json) — مش على الجهاز بس،
+   فأي جهاز بيفتح الصفحة بيشوف الاسم الصح. */
+var ALIAS = { data: null, sha: null, loaded: false, busy: false };
+async function loadAliases(force) {
+  if (!configured()) { ALIAS.loaded = true; return; }
+  if (ALIAS.busy || (ALIAS.loaded && !force)) return;
+  ALIAS.busy = true;
+  try {
+    var r = await fetch(cfg.api + '/repos/' + cfg.repo + '/contents/dest-aliases.json?ref=' + encodeURIComponent(cfg.branch) + '&t=' + Date.now(), { headers: ghHeaders(), cache: 'no-store' });
+    if (r.status === 404) { ALIAS.data = {}; ALIAS.sha = null; }
+    else {
+      var body = await r.json();
+      body = await fillBlob(body);
+      ALIAS.data = JSON.parse(b64decode(body.content)) || {};
+      ALIAS.sha = body.sha || null;
+    }
+    Object.keys(ALIAS.data || {}).forEach(function (k) { DEST_NAMES[String(k)] = ALIAS.data[k]; });
+  } catch (e) { /* مش حرج */ }
+  ALIAS.busy = false; ALIAS.loaded = true;
+}
+async function saveAlias(id, name) {
+  if (!configured()) return;
+  await loadAliases(false);
+  var doc = (ALIAS.data && typeof ALIAS.data === 'object') ? ALIAS.data : {};
+  doc[String(id)] = name;
+  var payload = { message: 'aliases: ' + id + ' = ' + name, content: b64encode(JSON.stringify(doc, null, 2)), branch: cfg.branch };
+  if (ALIAS.sha) payload.sha = ALIAS.sha;
+  var r = await fetch(cfg.api + '/repos/' + cfg.repo + '/contents/dest-aliases.json', {
+    method: 'PUT',
+    headers: Object.assign({ 'Content-Type': 'application/json' }, ghHeaders()),
+    body: JSON.stringify(payload)
+  });
+  var body = await r.json().catch(function () { return null; });
+  if (!r.ok) throw ghError(r, body);
+  ALIAS.data = doc;
+  ALIAS.sha = body && body.content ? body.content.sha : ALIAS.sha;
+}
 function destName(t) {
   var k = String(t || '');
   var ov = destOverrides();
   return ov[k] || DEST_NAMES[k] || k || '؟';
 }
-function renameDest(id) {
+async function renameDest(id) {
   if (!id) return;
   var cur = destName(id);
   var n = window.prompt('اسم الوجهة الصح زي ما هو في تليجرام:', cur);
@@ -349,7 +402,14 @@ function renameDest(id) {
   try { localStorage.setItem('tgcopy.destnames', JSON.stringify(m)); } catch (e) { }
   DEST_NAMES[String(id)] = n;
   renderCompose(); try { renderFixedSources(); } catch (e) { }
-  toast('اسم الوجهة بقى: ' + n);
+  if (!configured()) { toast('اسم الوجهة بقى: ' + n); return; }
+  busy(true);
+  try {
+    await saveAlias(id, n);
+    toast('اسم الوجهة بقى: ' + n + ' — اتحفظ في الريبو لكل الأجهزة');
+  } catch (e) {
+    toast('اتغيّر على الجهاز ده بس — الحفظ في الريبو فشل: ' + ((e && e.text) || 'خطأ'));
+  } finally { busy(false); }
 }
 
 async function loadFilters(force) {
@@ -364,6 +424,7 @@ async function loadFilters(force) {
     else {
       var body = await r.json().catch(function () { return null; });
       if (!r.ok) throw ghError(r, body);
+      body = await fillBlob(body);
       FILTERS.data = JSON.parse(b64decode(body.content));
       FILTERS.missing = false; FILTERS.err = null;
     }
@@ -516,6 +577,7 @@ async function loadLedger(force) {
     else {
       var body = await r.json().catch(function () { return null; });
       if (!r.ok) throw ghError(r, body);
+      body = await fillBlob(body);
       LEDGER.data = JSON.parse(b64decode(body.content));
       LEDGER.err = null;
     }
@@ -759,6 +821,7 @@ async function loadRepoDests() {
     var r = await fetch(url, { headers: ghHeaders(), cache: 'no-store' });
     if (!r.ok) { state.repoDests = []; return; }
     var body = await r.json();
+    body = await fillBlob(body);
     var doc = JSON.parse(b64decode(body.content));
     state.repoDests = (doc && Array.isArray(doc.dests)) ? doc.dests : [];
     // أسماء الوجهات من الريبو — من غيرها القايمة كانت أرقام ومش بيلاقي «Dance»
@@ -988,6 +1051,7 @@ async function readSources() {
   if (r.status === 404) { SRC.sha = null; SRC.missing = true; SRC.data = emptySources(); return SRC.data; }
   var body = await r.json().catch(function () { return null; });
   if (!r.ok) throw ghError(r, body);
+  body = await fillBlob(body);
   if (!body || !body.content) throw { kind: 'shape', text: 'ملف المصادر مش مقروء كملف JSON.' };
   SRC.sha = body.sha; SRC.missing = false;
   var json;
@@ -1414,16 +1478,16 @@ function renderFixedSources() {
       (x.last_error ? '<p class="srcline" style="color:#8f2318;margin:6px 0 0">⚠️ آخر خطأ: ' + esc(x.last_error) +
         (x.last_error_at ? ' (' + esc(fmtWhenShort(x.last_error_at)) + ')' : '') + '</p>' : '') +
       '<div class="acts">' +
-        '<button class="btn sm ghost" onclick="runSource(\'' + esc(x.id) + '\', true)">معاينة</button>' +
+        '<button class="btn sm ghost" onclick="runSource(\'' + jsq(x.id) + '\', true)">معاينة</button>' +
         (doneAll
-          ? '<button class="btn sm ghost" onclick="resumeSource(\'' + esc(x.id) + '\')">رجّع شغال</button>'
-          : '<button class="btn sm" onclick="runSource(\'' + esc(x.id) + '\', false)">ابدأ</button>') +
+          ? '<button class="btn sm ghost" onclick="resumeSource(\'' + jsq(x.id) + '\')">رجّع شغال</button>'
+          : '<button class="btn sm" onclick="runSource(\'' + jsq(x.id) + '\', false)">ابدأ</button>') +
       '</div>' +
       '<details data-k="' + esc(x.id) + '"' + openAttr(x.id, confirm) + '><summary>تفاصيل وإعداد</summary>' +
       '<div style="margin-top:6px">' +
         srcKv('الوجهة', destText(x.target), 'openSrc(\'' + esc(x.id) + '\')') +
         ((x.types && x.types.length && !ALL_MEDIA.every(function (t) { return x.types.indexOf(t) > -1; }))
-          ? '<div style="margin:8px 0"><button class="btn sm ghost" onclick="takeAllSource(\'' + esc(x.id) + '\')">خليه ياخد كل حاجة (فيديو · صور · ملفات)</button></div>'
+          ? '<div style="margin:8px 0"><button class="btn sm ghost" onclick="takeAllSource(\'' + jsq(x.id) + '\')">خليه ياخد كل حاجة (فيديو · صور · ملفات)</button></div>'
           : '') +
         srcKv('التعليق', capModeText(x.caption_mode) + (x.caption ? ' · ' + x.caption : ''), 'openSrc(\'' + esc(x.id) + '\')') +
         srcKv('الرياكشن', x.reaction || 'بدون', 'openSrc(\'' + esc(x.id) + '\')') +
@@ -1432,11 +1496,11 @@ function renderFixedSources() {
         srcKv('كل دورة', (num(x.per_run) || perRun()) + ' ملف', 'openSrc(\'' + esc(x.id) + '\')') +
       '</div>' +
       '<div class="acts" style="flex-wrap:wrap">' +
-        (doneAll ? '' : '<button class="btn sm ghost" onclick="toggleSource(\'' + esc(x.id) + '\')">' + (on ? 'إيقاف المصدر' : 'تفعيل المصدر') + '</button>') +
+        (doneAll ? '' : '<button class="btn sm ghost" onclick="toggleSource(\'' + jsq(x.id) + '\')">' + (on ? 'إيقاف المصدر' : 'تفعيل المصدر') + '</button>') +
         (confirm
-          ? '<button class="btn sm danger" onclick="removeSource(\'' + esc(x.id) + '\', true)">أكّد الشيل</button>' +
-            '<button class="btn sm ghost" onclick="removeSource(\'' + esc(x.id) + '\', false)">إلغاء</button>'
-          : '<button class="btn sm ghost" onclick="removeSource(\'' + esc(x.id) + '\', false)">شيل</button>') +
+          ? '<button class="btn sm danger" onclick="removeSource(\'' + jsq(x.id) + '\', true)">أكّد الشيل</button>' +
+            '<button class="btn sm ghost" onclick="removeSource(\'' + jsq(x.id) + '\', false)">إلغاء</button>'
+          : '<button class="btn sm ghost" onclick="removeSource(\'' + jsq(x.id) + '\', false)">شيل</button>') +
       '</div></details>' +
     '</article>';
   }).join('');
@@ -1584,6 +1648,7 @@ async function loadCaps(force) {
     if (r.status === 404) { CAPS.data = null; CAPS.sha = null; }
     else {
       var body = await r.json();
+      body = await fillBlob(body);
       CAPS.data = JSON.parse(b64decode(body.content));
       CAPS.sha = body.sha || null;
     }
@@ -1822,7 +1887,7 @@ async function addSourcesFrom(parsed, type, dest) {
   return { added: added.length, dup: dup };
 }
 
-var PAGE_VER = 'v5i';
+var PAGE_VER = 'v5n';
 /* v3m: تنزيل كل ملفات الريبو — بيتبني في المتصفح من شجرة الريبو
    (الطريقة القديمة كانت بتحوّل لسيرفر تاني مش بيسمح للمتصفح، فكانت بتفشل دايمًا) */
 var CRC_TBL = (function () {
@@ -2028,11 +2093,23 @@ function pickDest(id) {
   toast(d.dest ? ('الوجهة: ' + destName(d.dest)) : 'الوجهة الافتراضية');
 }
 
+function destNowText() {
+  var d = curDraft();
+  var v = String(d.dest || '').trim();
+  if (!v) return 'الوجهة: الافتراضية (اللي متسجلة في البوت)';
+  var nm = DEST_NAMES[String(v)];
+  return 'الوجهة اللي هتتبعت عليها: ' + (nm ? (nm + ' (' + v + ')') : v) + (/^-?\d+$/.test(v) ? ' — رقم قناة' : '');
+}
+function renderDestNow() {
+  var el = cq('#destNow');
+  if (el) el.textContent = destNowText();
+}
 function onDraft(kind, val) {
   var d = curDraft();
   d[kind] = val;
   saveDraft();
   if (kind === 'paste') updatePasteCount();
+  if (kind === 'dest') renderDestNow();
   renderTypeHint();
   renderParseCard();
   renderFoot();
@@ -2145,12 +2222,12 @@ function accountFromError(err, url) {
 function accountBtnHtml(url, err, target) {
   var a = accountFromError(err, url) || profileOf(url);
   if (!a) return '';
-  return '<button class="btn sm" style="margin-top:8px" onclick="downloadBulk(\'' + esc(a.url) + '\',\'' + esc(target || '') + '\')">' +
+  return '<button class="btn sm" style="margin-top:8px" onclick="downloadBulk(\'' + jsq(a.url) + '\',\'' + jsq(target || '') + '\')">' +
       'نزّل الحساب (@' + esc(a.handle) + ') كله وابعته</button>' +
     '<p class="note" style="margin:6px 0 0">تشغيل واحد: بيسرد الحساب، وبعدين بينزّل كل فيديو ويبعته على الوجهة فورًا' +
     (target ? ' (' + esc(destName(target)) + ')' : ' (الوجهة الأساسية)') +
     '، بفاصل ٥–١٥ ثانية بين فيديو والتاني. اللي اتنشر قبل كده بيتخطى.</p>' +
-    '<button class="btn sm ghost" style="margin-top:8px" onclick="downloadAccount(\'' + esc(a.url) + '\',\'' + esc(target || '') + '\')">' +
+    '<button class="btn sm ghost" style="margin-top:8px" onclick="downloadAccount(\'' + jsq(a.url) + '\',\'' + jsq(target || '') + '\')">' +
       'أو ضيفهم للطابور بس (@' + esc(a.handle) + ')</button>' +
     '<p class="note" style="margin:6px 0 0">الطابور بيمشي مهمة واحدة في كل تشغيل — أبطأ، بس بيديك سيطرة على كل فيديو.</p>' +
     (BULK.last && BULK.last.state && !/^(done|done_with_failures|stopped|failed)$/.test(String(BULK.last.state))
@@ -2158,12 +2235,13 @@ function accountBtnHtml(url, err, target) {
       : '');
 }
 var ACCT = { at: 0, before: null, url: '', busy: false, done: false };
-var BULK = { at: 0, url: '', busy: false, done: false, last: null };
+var BULK = { at: 0, url: '', busy: false, done: false, last: null, runId: null };
 async function bulkStatus() {
   try {
     var r = await fetch(cfg.api + '/repos/' + cfg.repo + '/contents/bulk-status.json?ref=' + encodeURIComponent(cfg.branch), { headers: ghHeaders(), cache: 'no-store' });
     if (!r.ok) return null;
     var b = await r.json();
+    b = await fillBlob(b);
     if (!b || !b.content) return null;
     var bin = atob(String(b.content).replace(/\s/g, ''));
     var bytes = new Uint8Array(bin.length);
@@ -2171,12 +2249,31 @@ async function bulkStatus() {
     return JSON.parse(new TextDecoder('utf-8').decode(bytes));
   } catch (e) { return null; }
 }
+async function findBulkRun() {
+  try {
+    var r = await fetch(cfg.api + '/repos/' + cfg.repo + '/actions/workflows/bulk.yml/runs?per_page=8&branch=' + encodeURIComponent(cfg.branch), { headers: ghHeaders(), cache: 'no-store' });
+    var body = await r.json().catch(function () { return null; });
+    var runs = (body && body.workflow_runs) || [];
+    for (var i = 0; i < runs.length; i++) {
+      var t = new Date(runs[i].created_at || 0).getTime();
+      if (t >= BULK.at - 60000) return runs[i];
+    }
+  } catch (e) { /* المتابعة مش حرجة */ }
+  return null;
+}
 async function pollBulk() {
   if (!BULK.at || BULK.busy || BULK.done) return;
   BULK.busy = true;
   try {
+    // معرّف التشغيل هو اللي بيحدد الحالة — مش الوقت. من غيره الصفحة تقدر
+    // تعرض نتيجة تشغيل قديم خلص من دقايق.
+    if (!BULK.runId) {
+      var run0 = await findBulkRun();
+      if (run0) BULK.runId = String(run0.id);
+      else { setTimeout(pollBulk, 15000); return; }
+    }
     var st = await bulkStatus();
-    if (st && st.updated_at && new Date(st.updated_at).getTime() >= BULK.at - 600000) {
+    if (st && String(st.run_id || '') === String(BULK.runId)) {
       BULK.last = st;
       if (/^(done|done_with_failures|stopped|failed)$/.test(String(st.state || ''))) {
         BULK.done = true;
@@ -2186,19 +2283,17 @@ async function pollBulk() {
       }
       await load(false);
       toast('شغال: ' + (st.done || 0) + ' من ' + (st.total || 0));
-      setTimeout(pollBulk, 20000);
+      setTimeout(pollBulk, 15000);
       return;
     }
-    var r = await fetch(cfg.api + '/repos/' + cfg.repo + '/actions/workflows/bulk.yml/runs?per_page=1&branch=' + encodeURIComponent(cfg.branch), { headers: ghHeaders(), cache: 'no-store' });
-    var body = await r.json().catch(function () { return null; });
-    var run = body && body.workflow_runs && body.workflow_runs[0];
-    if (run && run.status === 'completed') {
+    var run = await findBulkRun();
+    if (run && String(run.id) === String(BULK.runId) && run.status === 'completed') {
       BULK.done = true;
       await load(false);
       toast(run.conclusion === 'success' ? 'التشغيل خلص — شوف السجل' : 'التشغيل خلص وفيه فشل — التفاصيل في صفحة التشغيل');
       return;
     }
-    setTimeout(pollBulk, 20000);
+    setTimeout(pollBulk, 15000);
   } catch (e) { /* المتابعة مش حرجة */ }
   finally { BULK.busy = false; }
 }
@@ -2213,7 +2308,7 @@ async function downloadBulk(profUrl, target) {
     });
     if (r.status === 404) throw { text: 'ملف bulk.yml مش في الريبو — ارفعه الأول' };
     if (!(r.status === 204 || r.ok)) throw ghError(r, await r.json().catch(function () { return null; }));
-    BULK.at = Date.now(); BULK.url = profUrl; BULK.done = false; BULK.last = null;
+    BULK.at = Date.now(); BULK.url = profUrl; BULK.done = false; BULK.last = null; BULK.runId = null;
     toast('التشغيل اتبعت — بينزّل الحساب كله ويبعته في نفس التشغيل');
     setTimeout(pollBulk, 20000);
   } catch (e) {
@@ -2224,22 +2319,25 @@ async function pollAccount() {
   if (!ACCT.at || ACCT.busy || ACCT.done) return;
   ACCT.busy = true;
   try {
-    var r = await fetch(cfg.api + '/repos/' + cfg.repo + '/actions/workflows/account.yml/runs?per_page=1&branch=' + encodeURIComponent(cfg.branch), { headers: ghHeaders(), cache: 'no-store' });
+    var r = await fetch(cfg.api + '/repos/' + cfg.repo + '/actions/workflows/account.yml/runs?event=workflow_dispatch&per_page=10&branch=' + encodeURIComponent(cfg.branch), { headers: ghHeaders(), cache: 'no-store' });
     var body = await r.json().catch(function () { return null; });
-    var run = body && body.workflow_runs && body.workflow_runs[0];
-    if (!run) return;                                   // لسه ما ظهرش
-    if (run.created_at && ACCT.at && new Date(run.created_at).getTime() < ACCT.at - 120000) return;
-    if (run.status !== 'completed') { toast('المراجعة شغالة على السيرفر…'); return; }
+    var runs = (body && body.workflow_runs) || [];
+    if (!ACCT.runId) {
+      var mine = runs.filter(function (x) { return new Date(x.created_at).getTime() >= ACCT.at - 60000; });
+      if (mine.length) ACCT.runId = mine[mine.length - 1].id;
+    }
+    var run = runs.filter(function (x) { return x.id === ACCT.runId; })[0];
+    if (!run || run.status !== 'completed') return;
     ACCT.done = true;
     await load(false);
-    var added = (ACCT.before == null) ? null : (links().length - ACCT.before);
-    if (run.conclusion === 'success') {
-      toast(added && added > 0 ? ('المراجعة خلصت: اتضاف ' + added + ' فيديو للطابور') : 'المراجعة خلصت بس ماضافتش حاجة — الحساب غالبًا مرفوض من السيرفر');
-    } else {
-      toast('المراجعة فشلت على السيرفر — التفاصيل في صفحة التشغيل');
-    }
+    var added = links().length - ACCT.before;
+    if (run.conclusion !== 'success') toast('المراجعة فشلت على السيرفر — التفاصيل في صفحة التشغيل');
+    else toast(added > 0 ? ('المراجعة خلصت: اتضاف ' + added + ' للطابور') : 'المراجعة خلصت ومفيش إضافة جديدة — السبب في سجل التشغيل');
   } catch (e) { /* المتابعة مش حرجة */ }
-  finally { ACCT.busy = false; }
+  finally {
+    ACCT.busy = false;
+    if (!ACCT.done && Date.now() - ACCT.at < 20 * 60000) { clearTimeout(ACCT.timer); ACCT.timer = setTimeout(pollAccount, 15000); }
+  }
 }
 
 async function downloadAccount(profUrl, target) {
@@ -2255,11 +2353,10 @@ async function downloadAccount(profUrl, target) {
     if (!(r.status === 204 || r.ok)) throw ghError(r, await r.json().catch(function () { return null; }));
     ACCT.before = links().length;
     ACCT.at = Date.now();
+    ACCT.done = false; ACCT.runId = null;
     ACCT.url = profUrl;
     toast('المراجعة اتبعتت — بتاخد دقيقة، وهقولك نتيجتها');
     setTimeout(pollAccount, 8000);
-    setTimeout(pollAccount, 30000);
-    setTimeout(pollAccount, 75000);
   } catch (e) {
     toast((e && e.text) || 'مراجعة الحساب مشتغلتش');
   } finally { busy(false); }
@@ -2331,13 +2428,14 @@ function renderCompose() {
   var destOpts = destOptionsHtml();
   var destChips = (dests || []).map(function (id) {
     var on = String(d.dest || '') === String(id);
-    return '<button class="chip' + (on ? ' on' : '') + '" onclick="pickDest(\'' + esc(String(id)) + '\')">' + esc(destName(id)) + '</button>' +
-      (on ? '<button class="mini" style="margin:0 0 0 4px" title="صحّح الاسم" onclick="renameDest(\'' + esc(String(id)) + '\')">✎</button>' : '');
+    return '<button class="chip' + (on ? ' on' : '') + '" onclick="pickDest(\'' + jsq(String(id)) + '\')">' + esc(destName(id)) + '</button>' +
+      (on ? '<button class="mini" style="margin:0 0 0 4px" title="صحّح الاسم" onclick="renameDest(\'' + jsq(String(id)) + '\')">✎</button>' : '');
   }).join('');
   var destField = (destChips ? '<div class="chips" style="flex-wrap:wrap;gap:6px;margin-bottom:8px">' + destChips + '</div>' : '') +
     '<label class="fld"><span>أو اكتب وجهة تانية</span>' +
     '<input id="destInput" dir="auto" list="destList" oninput="onDraft(\'dest\', resolveDestName(this.value))" value="' + esc(d.dest ? (DEST_NAMES[String(d.dest)] || d.dest) : '') + '" placeholder="' + (dests.length ? esc(destName(dests[0])) : 'اسم القناة أو المجموعة') + '">' +
-    '<datalist id="destList">' + destOpts + '</datalist></label>';
+    '<datalist id="destList">' + destOpts + '</datalist></label>' +
+    '<p class="note" id="destNow" style="margin:6px 0 0">' + destNowText() + '</p>';
 
   var sourcesHtml = '';
 
@@ -2362,6 +2460,7 @@ function renderCompose() {
       '<p class="note" style="margin:6px 0 0">سيبتها فاضية = الكل. حطّيت رقم واحد بس = من الرقم ده لآخره.</p></div>' : '') +
     '<div class="card"><div class="card-h"><label>الوجهة</label></div>' + destField + '</div>' +
     (d.dest ? '<div class="card"><div class="card-h"><label>تعليق الوجهة</label><span class="hint">اللي هينزل مع كل بوست</span></div>' + captionEditorHtml(d.dest) + '</div>' : '') +
+    '<div class="card">' + chLinkBoxHtml() + capsScreenHtml() + '</div>' +
     sourcesHtml;
 
   renderRun(isTg);
@@ -2377,6 +2476,79 @@ function renderCompose() {
 }
 
 var CMP_CAP = { mode: 'c', dest: '' };
+/* رابط البوست ← رابط القناة: t.me/c/<رقم>/<بوست> → t.me/c/<رقم>، و@اسم → t.me/اسم */
+function channelLinkOf(u) {
+  var t = String(u || '').trim();
+  if (!t) return null;
+  var m = t.match(/t(?:elegram)?\.(?:me|dog)\/c\/(\d+)(?:\/\d+)?/i);
+  if (m) return { link: 'https://t.me/c/' + m[1], kind: 'قناة خاصة',
+    note: 'اللينك ده بيفتح القناة لأعضائها بس. لينك يتفتح لأي حد لازم يكون دعوة (t.me/+…).' };
+  m = t.match(/t(?:elegram)?\.(?:me|dog)\/([A-Za-z0-9_]{4,})(?:\/\d+)?/i);
+  if (m && !/^(joinchat|c|s)$/i.test(m[1])) return { link: 'https://t.me/' + m[1], kind: 'قناة عامة', note: '' };
+  m = t.match(/^@([A-Za-z0-9_]{4,})$/);
+  if (m) return { link: 'https://t.me/' + m[1], kind: 'قناة عامة', note: '' };
+  return null;
+}
+function chLinkBoxHtml() {
+  return '<details class="iss" style="margin-top:10px"><summary style="cursor:pointer">رابط بوست ← رابط قناة</summary>' +
+    '<label class="fld" style="margin-top:8px"><span>الصق رابط البوست</span>' +
+    '<input id="chLinkIn" dir="ltr" placeholder="https://t.me/c/3776927628/5590 أو @name" oninput="renderChLink()"></label>' +
+    '<div id="chLinkOut"></div></details>';
+}
+function renderChLink() {
+  var el = cq('#chLinkOut');
+  if (!el) return;
+  var v = (cq('#chLinkIn') || {}).value || '';
+  if (!v.trim()) { el.innerHTML = ''; return; }
+  var r = channelLinkOf(v);
+  if (!r) { el.innerHTML = '<p class="note" style="color:var(--bad);margin:6px 0 0">مش عارف أطلّع قناة من اللينك ده. الصق رابط بوست من تليجرام.</p>'; return; }
+  el.innerHTML = '<p class="note" style="margin:6px 0 0">' + esc(r.kind) + '</p>' +
+    '<div class="paste-foot" style="margin-top:4px"><span class="cnt" dir="ltr" style="font-size:14px">' + esc(r.link) + '</span>' +
+    '<button class="mini pri" onclick="copyChLink()">انسخ</button></div>' +
+    (r.note ? '<p class="note" style="margin:6px 0 0">' + esc(r.note) + '</p>' : '');
+}
+async function copyChLink() {
+  var v = (cq('#chLinkIn') || {}).value || '';
+  var r = channelLinkOf(v);
+  if (!r) return;
+  try { await navigator.clipboard.writeText(r.link); toast('اتنسخ: ' + r.link); }
+  catch (e) { toast('انسخه من السطر: ' + r.link); }
+}
+/* شاشة كل التعليقات: كل وجهة وتعليقها — زي شاشة التعليقات في البوت */
+function capsScreenHtml() {
+  if (configured() && !CAPS.loaded) loadCaps(false);
+  if (configured() && !ALIAS.loaded) loadAliases(false);
+  var doc = CAPS.data || {};
+  var dests = (destinations() || []).map(String);
+  Object.keys(doc.dests || {}).forEach(function (k) { if (dests.indexOf(String(k)) < 0) dests.push(String(k)); });
+  var rows = dests.map(function (k) {
+    var c = captionFor(k, {});
+    var txt = c.text || '';
+    return '<div style="margin:0 0 12px;border-top:1px solid var(--line);padding-top:8px">' +
+      '<div class="card-h" style="margin:0 0 6px"><label>' + esc(destName(k)) + '</label>' +
+        '<span class="hint">' + (txt ? (txt.length + ' حرف') : 'مفيش تعليق خاص') + '</span></div>' +
+      '<textarea class="capbox" dir="auto" style="min-height:64px" placeholder="تعليق ' + esc(destName(k)) + '">' + esc(txt) + '</textarea>' +
+      '<div class="paste-foot" style="margin-top:4px"><span class="cnt" dir="ltr">' + esc(k) + '</span>' +
+      '<button class="mini pri" onclick="saveCapRow(this)" data-dest="' + esc(k) + '">حفظ</button></div></div>';
+  }).join('');
+  return '<details class="iss" style="margin-top:10px"><summary style="cursor:pointer">كل تعليقات الوجهات (' + dests.length + ')</summary>' +
+    '<p class="note" style="margin:8px 0 0">سيب الخانة فاضية = مفيش تعليق خاص بالوجهة دي، والبوت يستخدم تعليق البوست الأصلي.</p>' +
+    '<div style="margin-top:8px">' + (rows || '<p class="note">مفيش وجهات متسجلة لسه.</p>') + '</div></details>';
+}
+async function saveCapRow(btn) {
+  var dest = btn.getAttribute('data-dest') || '';
+  var wrap = btn.closest('div').parentNode;
+  var ta = wrap ? wrap.querySelector('textarea.capbox') : null;
+  var text = ta ? String(ta.value || '').trim() : '';
+  if (!dest) { toast('مش عارف الوجهة'); return; }
+  busy(true);
+  try {
+    await writeCaps(dest, text ? 'c' : 'n', text);
+    toast(text ? ('تعليق ' + destName(dest) + ' اتحفظ') : ('اتشال تعليق ' + destName(dest) + ' — هيرجع لتعليق البوست'));
+    renderCompose();
+  } catch (e) { toast((e && e.text) || 'التعليق مش اتحفظ'); }
+  finally { busy(false); }
+}
 function captionEditorHtml(dest) {
   var k = resolveDestName(dest || '');
   if (!k) return '';
@@ -2461,7 +2633,7 @@ function renderRun(isTg) {
   var items = running.map(function (l) {
     var c = counters(l), dn = destinationName(l);
     var has = c.total > 0 && c.done != null;
-    return '<div class="run-item" onclick="openDetail(\'' + esc(l.id) + '\')"><b dir="auto">' + esc(shortUrl(l.url)) + '</b>' +
+    return '<div class="run-item" onclick="openDetail(\'' + jsq(l.id) + '\')"><b dir="auto">' + esc(shortUrl(l.url)) + '</b>' +
       '<p class="note" style="margin:0">' + (has ? c.done + ' من ' + c.total : 'بينزل، العدد لسه مش متسجل') + (dn ? ' · ' + esc(destName(dn)) : '') + '</p>' +
       (has ? '<div class="bar"><i style="width:' + Math.min(100, Math.round(c.done / c.total * 100)) + '%"></i></div>' : '') + '</div>';
   }).join('') + runs.map(function (x) {
@@ -2696,11 +2868,11 @@ function renderQueue() {
       })() : '') +
       '<div class="acts g2">' +
         (failed
-          ? '<button class="btn sm" onclick="act(\'' + esc(l.id) + '\',\'retry\')">جرّب تاني</button>'
-          : '<button class="btn sm" onclick="act(\'' + esc(l.id) + '\',\'first\')">قدّم</button>') +
-        '<button class="btn sm ghost" onclick="act(\'' + esc(l.id) + '\',\'remove\')">شيل</button>' +
-        '<button class="btn sm ghost" onclick="previewUrl(\'' + esc(String(l.url || '').replace(/'/g, '')) + '\')">معاينة</button>' +
-        '<button class="btn sm ghost" onclick="openDest(\'' + esc(l.id) + '\')">الوجهة' + (dname ? ' ▾' : ' ▾') + '</button>' +
+          ? '<button class="btn sm" onclick="act(\'' + jsq(l.id) + '\',\'retry\')">جرّب تاني</button>'
+          : '<button class="btn sm" onclick="act(\'' + jsq(l.id) + '\',\'first\')">قدّم</button>') +
+        '<button class="btn sm ghost" onclick="act(\'' + jsq(l.id) + '\',\'remove\')">شيل</button>' +
+        '<button class="btn sm ghost" onclick="previewUrl(\'' + jsq(String(l.url || '').replace(/'/g, '')) + '\')">معاينة</button>' +
+        '<button class="btn sm ghost" onclick="openDest(\'' + jsq(l.id) + '\')">الوجهة' + (dname ? ' ▾' : ' ▾') + '</button>' +
       '</div>' +
       (dname ? '<p class="srcline">الوجهة: ' + esc(dname) + '</p>' : '') +
     '</div></details>';
@@ -2821,8 +2993,15 @@ window.addEventListener('popstate', function () {
 });
 function toggleType(t) {
   var key = state.view === 'telegram' ? 'telegram' : 'web';
-  // one type per link: picking a chip replaces the previous pick
-  state.types[key] = [t];
+  var cur = (state.types[key] || []).slice();
+  var at = cur.indexOf(t);
+  if (at >= 0) {
+    if (cur.length === 1) { toast('لازم نوع واحد على الأقل'); return; }  // مينفعش صفر
+    cur.splice(at, 1);
+  } else {
+    cur.push(t);
+  }
+  state.types[key] = cur;
   renderChips();   // بحدّث الشرائح والسطر بس — الخانة واللينك بيفضلوا زي ما هم
   renderFoot();
 }
@@ -2866,7 +3045,9 @@ async function addLinks() {
   var lines = draftLines();
   if (!lines.length) { toast('مفيش لينكات في الصندوق'); return; }
   var isTg = state.view === 'telegram';
-  var type = state.types[isTg ? 'telegram' : 'web'][0] || null;
+  var typeList = (state.types[isTg ? 'telegram' : 'web'] || []).slice();
+  if (!typeList.length) typeList = [null];
+  var type = typeList[0] || null;
   var d = curDraft();
   var dest = (d.dest || '').trim();
   var rangeFrom = num(d.from), rangeTo = num(d.to);
@@ -2890,34 +3071,38 @@ async function addLinks() {
         var seq = isNum(doc.seq) ? doc.seq : 0;
         okPosts.forEach(function (p) {
           var u = p.raw;
-          var exists = doc.jobs.some(function (j) {
-            var jd = (j.detail && typeof j.detail === 'object') ? j.detail : {};
-            return j.url === u && (j.target || jd.destination || 'me') === (dest || 'me') && j.state !== 'failed';
+          // نوع لكل مهمة: النوعين المختارين = مهمتين لنفس اللينك
+          typeList.forEach(function (ty) {
+            var exists = doc.jobs.some(function (j) {
+              var jd = (j.detail && typeof j.detail === 'object') ? j.detail : {};
+              return j.url === u && (j.target || jd.destination || 'me') === (dest || 'me')
+                && (j.type || null) === (ty || null) && j.state !== 'failed';
+            });
+            if (exists) { dup++; return; }
+            seq += 1;
+            var id = 'j' + seq;
+            doc.jobs.push({
+              id: id,
+              seq: seq,
+              url: u,
+              size: null,
+              quality: null,
+              state: 'queued',
+              attempts: 0,
+              executor: null,
+              error_class: null,
+              created_at: new Date().toISOString(),
+              updated_at: new Date().toISOString(),
+              run_url: null,
+              type: ty,
+              target: dest || 'me',
+              detail: {
+                type: ty, destination: dest || null, source: sourceOf(u), kind: p.kind,
+                range_from: rangeFrom, range_to: rangeTo
+              }
+            });
+            addedIds.push(id);
           });
-          if (exists) { dup++; return; }
-          seq += 1;
-          var id = 'j' + seq;
-          doc.jobs.push({
-            id: id,
-            seq: seq,
-            url: u,
-            size: null,
-            quality: null,
-            state: 'queued',
-            attempts: 0,
-            executor: null,
-            error_class: null,
-            created_at: new Date().toISOString(),
-            updated_at: new Date().toISOString(),
-            run_url: null,
-            type: type,
-            target: dest || 'me',
-            detail: {
-              type: type, destination: dest || null, source: sourceOf(u), kind: p.kind,
-              range_from: rangeFrom, range_to: rangeTo
-            }
-          });
-          addedIds.push(id);
         });
         doc.seq = seq;
         doc.updated_at = Math.floor(Date.now() / 1000);
@@ -3033,7 +3218,7 @@ async function retryAllFailed() {
   try {
     await writeQueue(function (doc) {
       (doc.jobs || []).forEach(function (j) {
-        if (String(j.state) !== 'failed') return;
+        if (String(j.state) !== 'failed' && String(j.state) !== 'blocked') return;
         var src = sourceForUrl(j.url);
         if (src && src.target) { j.target = src.target; j.target_explicit = true; }
         j.attempts = (parseInt(j.attempts, 10) || 0) + 1;
@@ -3360,7 +3545,7 @@ function renderSearch() {
       '<img class="pvw" src="' + esc(it.full) + '" alt="" referrerpolicy="no-referrer">' +
       '<p class="note" style="margin:8px 0 0">' + esc(it.title || 'بدون عنوان') + ' · ' + esc(it.provider) + '</p>' +
       '<div class="sheet-acts" style="margin-top:8px">' +
-        '<button class="btn" onclick="addImageJob(\'' + esc(it.full) + '\',\'' + esc(it.provider) + '\')">نزّلها على تليجرام</button>' +
+        '<button class="btn" onclick="addImageJob(\'' + jsq(it.full) + '\',\'' + jsq(it.provider) + '\')">نزّلها على تليجرام</button>' +
         '<button class="btn ghost" onclick="reverseOpen(\'google\')">بحث عكسي</button>' +
       '</div>' +
       '<p class="note" style="margin:8px 0 0">التحميل بيمشي على نفس الطابور: السيرفر هو اللي بيسحبها وبيبعتلك على تليجرام.</p>' +
@@ -3414,6 +3599,7 @@ async function readPreviewFile() {
   if (r.status === 404) return { items: [] };
   var body = await r.json().catch(function () { return null; });
   if (!r.ok) throw ghError(r, body);
+  body = await fillBlob(body);
   if (!body || !body.content) return { items: [] };
   var txt = b64decode(body.content);   // UTF-8: atob لوحده بيخرّب العربي
   try { return JSON.parse(txt); } catch (e) { return { items: [] }; }
