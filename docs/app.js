@@ -1787,7 +1787,7 @@ async function addSourcesFrom(parsed, type, dest) {
   return { added: added.length, dup: dup };
 }
 
-var PAGE_VER = 'v5a';
+var PAGE_VER = 'v5c';
 /* v3m: تنزيل كل ملفات الريبو — بيتبني في المتصفح من شجرة الريبو
    (الطريقة القديمة كانت بتحوّل لسيرفر تاني مش بيسمح للمتصفح، فكانت بتفشل دايمًا) */
 var CRC_TBL = (function () {
@@ -2075,6 +2075,64 @@ function dupInfo(p) {
 }
 
 /* كارت «اللي هيتعمل»: كل سطر ونوعه والسبب لو اترفض — قبل أي طلب للسيرفر */
+/* ---------- لينك بيوصّل لحساب مش فيديو: نعرّفه ونعرض نزّل الحساب ---------- */
+function profileOf(u) {
+  var s = String(u || '').trim();
+  if (!s) return null;
+  var h = '';
+  var plat = '';
+  var m = s.match(/tiktok\.com\/@([A-Za-z0-9._]+)/i);
+  if (m && !/\/video\/\d+/i.test(s)) { h = m[1]; plat = 'tiktok'; }
+  if (!h) { m = s.match(/instagram\.com\/([A-Za-z0-9._]+)/i); if (m && !/instagram\.com\/(p|reel|reels|tv|stories)\//i.test(s)) { h = m[1]; plat = 'instagram'; } }
+  if (!h) { m = s.match(/youtube\.com\/(?:@|c\/|user\/)([A-Za-z0-9._-]+)/i); if (m && !/youtube\.com\/watch/i.test(s)) { h = m[1]; plat = 'youtube'; } }
+  if (!h) { m = s.match(/facebook\.com\/([A-Za-z0-9._-]+)/i); if (m && !/facebook\.com\/(watch|videos|reel|photo|story)/i.test(s)) { h = m[1]; plat = 'facebook'; } }
+  if (!h) return null;
+  return { handle: h, platform: plat, url: profileUrl(plat, h) };
+}
+function profileUrl(plat, h) {
+  if (plat === 'tiktok') return 'https://www.tiktok.com/@' + h;
+  if (plat === 'instagram') return 'https://www.instagram.com/' + h;
+  if (plat === 'youtube') return 'https://www.youtube.com/@' + h;
+  if (plat === 'facebook') return 'https://www.facebook.com/' + h;
+  return '';
+}
+/* من سبب الفشل: «اللينك بيوصّل لحساب مش فيديو (@x)» */
+function accountFromError(err, url) {
+  var t = String(err || '');
+  if (!/حساب/.test(t)) return null;
+  var m = t.match(/@([A-Za-z0-9._]{2,})/);
+  if (!m) return null;
+  var p = profileOf(url) || {};
+  var plat = p.platform || (/tiktok/i.test(String(url)) ? 'tiktok' : /instagram/i.test(String(url)) ? 'instagram' : /youtu/i.test(String(url)) ? 'youtube' : /facebook/i.test(String(url)) ? 'facebook' : '');
+  if (!plat) return null;
+  return { handle: m[1], platform: plat, url: profileUrl(plat, m[1]) };
+}
+function accountBtnHtml(url, err, target) {
+  var a = accountFromError(err, url) || profileOf(url);
+  if (!a) return '';
+  return '<button class="btn sm" style="margin-top:8px" onclick="downloadAccount(\'' + esc(a.url) + '\',\'' + esc(target || '') + '\')">' +
+      'نزّل الحساب (@' + esc(a.handle) + ') كله</button>' +
+    '<p class="note" style="margin:6px 0 0">هيقرا حساب <bdi dir="ltr">@' + esc(a.handle) + '</bdi> ويضيف فيديوهاته للطابور' +
+    (target ? ' على نفس الوجهة' : '') + ' — الخطوة دي بتحسب بس، التنزيل بعد كده على الطابور.</p>';
+}
+async function downloadAccount(profUrl, target) {
+  if (!configured()) { openSetup(); return; }
+  busy(true);
+  try {
+    var r = await fetch(cfg.api + '/repos/' + cfg.repo + '/actions/workflows/account.yml/dispatches', {
+      method: 'POST',
+      headers: Object.assign({ 'Content-Type': 'application/json' }, ghHeaders()),
+      body: JSON.stringify({ ref: cfg.branch, inputs: { link: profUrl, max: '30', target: String(target || ''), session: 'auto' } })
+    });
+    if (r.status === 404) throw { text: 'ملف account.yml مش في الريبو — ارفعه الأول' };
+    if (!(r.status === 204 || r.ok)) throw ghError(r, await r.json().catch(function () { return null; }));
+    toast('اتشغلت مراجعة الحساب — فيديوهاته هتدخل الطابور');
+    setTimeout(refreshQueueSoon, 9000);
+  } catch (e) {
+    toast((e && e.text) || 'مراجعة الحساب مشتغلتش');
+  } finally { busy(false); }
+}
+
 function renderParseCard() {
   var el = cq('#parseCard');
   if (!el) return;
@@ -2102,13 +2160,16 @@ function renderParseCard() {
     } else if (p.kind === 'post') {
       sub = 'بوست مرة واحدة · ' + (type ? typeLabel(type) : 'النوع لسه') + ' · الوجهة: ' + esc(destTxt);
     } else if (p.kind === 'web') {
-      sub = 'لينك موقع · ' + (type ? typeLabel(type) : 'النوع لسه') + ' · الوجهة: ' + esc(destTxt);
+      var prof = profileOf(p.raw);
+      sub = prof
+        ? 'حساب مش فيديو (' + esc(prof.handle) + ') · الوجهة: ' + esc(destTxt) + '<br>' + accountBtnHtml(p.raw, '', dest)
+        : 'لينك موقع · ' + (type ? typeLabel(type) : 'النوع لسه') + ' · الوجهة: ' + esc(destTxt);
     } else {
       sub = esc(p.reason || 'مرفوض');
     }
     if (dup) sub += '<br><span style="color:' + (dup.kind === 'src' ? '#8a6d1f' : '#0e7d5a') + '">' +
       (dup.kind === 'src' ? '⚠︎ ' : '') + esc(dup.text) + '</span>';
-    var mark = (p.kind === 'post') ? '↗' : (p.kind === 'channel' ? '≡' : '!');
+    var mark = (p.kind === 'post') ? '↗' : (p.kind === 'channel' || profileOf(p.raw) ? '≡' : '!');
     return '<li class="row"><span class="ava blue">' + mark + '</span>' +
       '<div class="row-main"><b dir="ltr" style="text-align:left;white-space:normal;word-break:break-all">' + esc(p.label || p.raw) + '</b>' +
         '<span style="white-space:normal;overflow:visible;text-overflow:clip;line-height:1.55' +
@@ -2495,7 +2556,8 @@ function renderDetail() {
   var isBad2 = stateAr(l.state) === 'فشل' || stateAr(l.state) === 'محجوب';
   var errCard = l.error
     ? '<div class="card"><div class="card-h"><label>السبب</label></div>' +
-      '<p class="note" style="margin:0;color:#8f2318;white-space:pre-wrap">' + esc(l.error) + (l.error_class ? ' · ' + esc(errClassAr(l.error_class)) : '') + '</p></div>'
+      '<p class="note" style="margin:0;color:#8f2318;white-space:pre-wrap">' + esc(l.error) + (l.error_class ? ' · ' + esc(errClassAr(l.error_class)) : '') + '</p>' +
+      accountBtnHtml(l.url, l.error, l.destination || l.target || '') + '</div>'
     : '';
   box.innerHTML =
     '<div class="card"><div class="job-top"><span class="tico">' + typeIcon(l.type) + '</span>' +
@@ -3395,7 +3457,7 @@ function pvLogHtml(it, idx) {
   }).join('');
 
   var note = '';
-  if (failed) note += '<p class="err">السبب: ' + esc(it.error || 'فشل') + '</p>';
+  if (failed) note += '<p class="err">السبب: ' + esc(it.error || 'فشل') + '</p>' + accountBtnHtml(it.url, it.error, (curDraft().dest || ''));
   if (!done && !failed && !steps[1].at) {
     var s2 = it.dispatchedAt ? Math.round((Date.now() - new Date(it.dispatchedAt).getTime()) / 1000) : null;
     if (s2 != null && s2 > 45) note += '<p class="note" style="color:#8f2318;margin:8px 0 0">مفيش أي رد من السيرفر من ' + s2 + ' ثانية. غالبًا الـworkflow «preview» مش منشور أو الطلب مش واصل. جرّب تحديث الصفحة، ولو اتكرر راجع «إعداد المعاينة».</p>';
