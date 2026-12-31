@@ -307,7 +307,9 @@ summary{cursor:pointer;min-height:48px;display:flex;align-items:center;font-weig
 /* v3h: زرار الحفظ فوق في رأس الشيت */
 .sheet-h .mini{margin-inline-start:auto}
 
-.hdr-gear{flex:0 0 auto;margin-inline-start:6px}
+.sysbar{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 14px 4px;background:transparent}
+.sysbtn{background:none;border:0;font-family:inherit;font-size:12.5px;font-weight:700;color:#5a6672;padding:4px 2px;cursor:pointer}
+.sysver{font-size:12px;font-weight:700;color:#8a94a6;background:#e6eaf0;border-radius:7px;padding:2px 8px;letter-spacing:.2px}
 </style>
 </head>
 <body>
@@ -317,15 +319,12 @@ summary{cursor:pointer;min-height:48px;display:flex;align-items:center;font-weig
       <svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
     </button>
     <div class="hdr-t">
-      <h1 id="hdrTitle" style="white-space:nowrap">روابط <span id="verBadge" style="font-size:11px;font-weight:600;color:#8a94a6;background:#eef1f5;border-radius:6px;padding:1px 5px;vertical-align:middle">v?</span></h1>
+      <h1 id="hdrTitle">روابط</h1>
       <span class="sub" id="hdrSub"></span>
     </div>
     <button class="qbtn" id="qbtn" onclick="openQueue()">
       <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
       الطابور <b id="qcount">0</b><b id="qfail" class="qf" hidden title="لينكات فشلت — افتح الفلتر" onclick="event.stopPropagation();openQueue(&#39;bad&#39;)">0</b>
-    </button>
-    <button class="icon-btn hdr-gear" onclick="openSetup()" aria-label="الإعداد" title="الإعداد">
-      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
     </button>
   </header>
 
@@ -352,6 +351,11 @@ summary{cursor:pointer;min-height:48px;display:flex;align-items:center;font-weig
       <button class="btn ghost" id="footAdd">أضف للطابور</button>
     </div>
     <div class="sub" id="footSub"></div>
+  </div>
+
+  <div class="sysbar">
+    <button class="sysbtn" onclick="openSetup()">⚙ الإعدادات</button>
+    <span class="sysver" id="verBadge">v?</span>
   </div>
 
   <nav class="tabs" id="tabs">
@@ -429,7 +433,7 @@ summary{cursor:pointer;min-height:48px;display:flex;align-items:center;font-weig
 
   <div class="toast" id="toast"></div>
 </div>
-<script src="app.js?v=20261232F"></script>
+<script src="app.js?v=20261232H"></script>
 </body>
 </html>
 
