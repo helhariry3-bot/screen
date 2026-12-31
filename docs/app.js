@@ -4909,7 +4909,11 @@ function opsFilesHtml() {
   if (rest.length) {
     h += '<div class="fgroup"><h4>ملفات تانية (' + rest.length + ')</h4>';
     for (var j = 0; j < rest.length && j < 20; j++) {
-      h += '<div class="frow" onclick="opsOpenFile(\'' + esc(rest[j]).replace(/'/g, "\\'") + '\')"><span class="p">' + esc(rest[j]) + '</span><span class="note" style="margin:0">فتح</span></div>';
+      var rp = rest[j], rblocked = OPS_BLOCK.test(rp);
+      h += '<div class="frow" ' + (rblocked ? '' : 'onclick="opsOpenFile(\'' + esc(rp).replace(/'/g, "\\'") + '\')"') + '>' +
+             '<span class="p">' + esc(rp) + '</span>' +
+             (rblocked ? '<span class="note" style="margin:0">محجوب</span>' : '<span class="note" style="margin:0">فتح</span>') +
+           '</div>';
     }
     h += '</div>';
   }
