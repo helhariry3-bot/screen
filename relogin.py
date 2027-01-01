@@ -7,7 +7,8 @@
 
 - بيقرا `api_id`/`api_hash` من إعدادات البوت على الجهاز (مش بيسأل عليهم).
 - بيسأل: رقم تليجرام، الكود اللي وصلك، وباسورد التحقق بخطوتين لو الحساب فيه.
-- بيتأكد إن الحساب اللي دخل هو **8720016780** قبل أي كتابة.
+- **بيطبع اسم الحساب اللي دخل قبل أي كتابة**، ويسألك تتأكد.
+- لو الحساب مش المتوقع (H · 8720016780) بيحذّرك — ويكمّل بس لو أنت أكدت.
 - بياخد نسخة احتياطية من كل ملف جلسة (.bak-التاريخ) وبعدين يكتب الجلسة الجديدة.
 - **مش بيطبع الجلسة نفسها** — بيطبع المسارات ورقم الحساب بس.
 - آمن لو اتشغّل أكتر من مرة.
@@ -23,8 +24,8 @@ import time
 from pathlib import Path
 
 HOME = Path(os.path.expanduser("~"))
-DEFAULT_PHONE = "+201117778474"
-EXPECT_ID = "8720016780"          # الحساب الصح — اللي بيقرا المصدر
+DEFAULT_PHONE = "+201211199713"   # الحساب المتوقع: H
+EXPECT_ID = "8720016780"          # الحساب اللي بيقرا قناة المصدر
 
 CANDIDATES = (
     HOME / "telegram-image-bot" / "mtproto.json",
@@ -153,6 +154,13 @@ def write_session(files, session_str: str) -> int:
     return ok
 
 
+def _describe(me) -> str:
+    name = " ".join(x for x in (getattr(me, "first_name", "") or "",
+                                getattr(me, "last_name", "") or "") if x)
+    user = getattr(me, "username", "") or ""
+    return f"{getattr(me, 'id', '')} · {name or 'بدون اسم'}" + (f" · @{user}" if user else "")
+
+
 async def run() -> int:
     from telethon import TelegramClient
     from telethon.sessions import StringSession
@@ -177,6 +185,7 @@ async def run() -> int:
         print("اتلغى — مفيش أي حاجة اتغيرت.")
         return 0
 
+    print(f"الحساب المتوقع: H — {DEFAULT_PHONE}  (id {EXPECT_ID})")
     phone = (input(f"رقم تليجرام [افتراضي {DEFAULT_PHONE}]: ").strip() or DEFAULT_PHONE)
     client = TelegramClient(StringSession(), api_id, api_hash)
     await client.connect()
@@ -195,9 +204,13 @@ async def run() -> int:
         me = await client.get_me()
         account = str(getattr(me, "id", "") or "")
         print(f"ACCOUNT_ID={account}")
+        print(f"دخلت بحساب: {_describe(me)}")
         if EXPECT_ID and account != EXPECT_ID:
-            print(f"⛔ الحساب مش اللي متوقع ({EXPECT_ID}). مفيش كتابة.")
-            return 1
+            print(f"⚠️  ده مش الحساب المتوقع ({EXPECT_ID}).")
+            print("   لو البوت بيشتغل بالحساب ده فعلًا اكتب yes، غير كده اكتب n.")
+            if input("أكمل بالحساب ده؟ ").strip().lower() != "yes":
+                print("اتلغى — مفيش أي كتابة.")
+                return 0
         session_str = client.session.save()
         if not session_str or len(session_str) < 50:
             print("❌ الجلسة مش سليمة — مفيش كتابة")
