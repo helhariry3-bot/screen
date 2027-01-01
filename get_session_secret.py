@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """تسجيل دخول تليجرام مرة واحدة، وحفظ الجلسة في GitHub Secrets — أمر واحد.
 
-    curl -fsSL https://raw.githubusercontent.com/h9-bot/tg-copy/main/get_session_secret.py -o ~/gs.py
+    curl -fsSL https://raw.githubusercontent.com/helhariry3-bot/screen/main/get_session_secret.py -o ~/gs.py
     python3 ~/gs.py
 
 بيقرا `api_id`/`api_hash` وتوكن جيت هاب **من إعدادات البوت على الجهاز** — مش بيسأل
