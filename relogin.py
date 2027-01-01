@@ -17,6 +17,7 @@
 """
 from __future__ import annotations
 
+import argparse
 import asyncio
 import getpass
 import json
@@ -163,6 +164,40 @@ def read_api():
     return None
 
 
+
+def read_api_loose():
+    """زي read_api بس من غير شرط الطول — عشان --diagnose يقدر يقول الطول غلط."""
+    paths = [p for p in CANDIDATES if p.is_file()]
+    for base in SCAN_DIRS:
+        try:
+            if base.is_dir():
+                for path in sorted(base.rglob("*.json")):
+                    if not any(x.startswith(".git") for x in path.parts):
+                        paths.append(path)
+        except OSError:
+            continue
+    for path in paths:
+        kind, data = _load(path)
+        if kind not in ("dict", "list"):
+            continue
+        for d in _dicts_in(data):
+            aid = ""
+            for k in ID_KEYS:
+                v = d.get(k)
+                if v not in (None, ""):
+                    aid = str(v).strip()
+                    break
+            ah = ""
+            for k in HASH_KEYS:
+                v = d.get(k)
+                if v not in (None, ""):
+                    ah = str(v).strip()
+                    break
+            if aid or ah:
+                return aid, ah, str(path)
+    return None
+
+
 def _looks_like_session(v) -> bool:
     return isinstance(v, str) and len(v) >= 200 and v[:1] == "1"
 
@@ -243,6 +278,122 @@ def _describe(me) -> str:
                                 getattr(me, "last_name", "") or "") if x)
     user = getattr(me, "username", "") or ""
     return f"{getattr(me, 'id', '')} · {name or 'بدون اسم'}" + (f" · @{user}" if user else "")
+
+
+
+async def diagnose() -> int:
+    """يفحص الـapi_id/api_hash ضد سيرفرات تليجرام — من غير إرسال كود ومن غير أي كتابة."""
+    api = read_api_loose()
+    if not api:
+        print("❌ مش لاقي api_id/api_hash خالص في إعدادات البوت.")
+        return 1
+    api_id, api_hash, src = api
+    print(f"المصدر: {src}")
+    print(f"api_id: {api_id}")
+    print(f"api_hash: طول {len(api_hash)} · {api_hash[:4]}…{api_hash[-4:]}")
+    if len(api_hash) != 32:
+        print(f"⚠️  طول api_hash {len(api_hash)} — المفروض 32. ده سبب كفاية للفشل.")
+    try:
+        from telethon import TelegramClient
+        from telethon.sessions import StringSession
+        from telethon.tl import functions
+    except ImportError:
+        print("❌ telethon مش متاح في البايثون ده. جرّب: ~/bot/xvenv/bin/python ~/relogin.py --diagnose")
+        return 1
+    client = TelegramClient(StringSession(), api_id, api_hash)
+    try:
+        await client.connect()
+    except Exception as exc:                              # noqa: BLE001
+        print(f"❌ الاتصال فشل: {type(exc).__name__}")
+        print(f"   النص: {str(exc)[:200]}")
+        return 1
+    verdict = None
+    try:
+        cfg = await client(functions.help.GetConfigRequest())
+        print("help.GetConfig: ✅ اتنفّذ.")
+        print(f"   DC: {getattr(client.session, 'dc_id', '؟')} · "
+              f"layer: {getattr(cfg, 'this_layer', '؟')}")
+        print("   ⚠️ بس ده **مش دليل** على صحة المفاتيح — بيعدّي حتى بمفاتيح وهمية.")
+    except Exception as exc:                              # noqa: BLE001
+        print(f"help.GetConfig: ❌ {type(exc).__name__}: {str(exc)[:160]}")
+
+    # الفحص الحقيقي: طلب كود على رقم غير صالح عن قصد — مش بيوصل كود لحد
+    probe_phone = "+999999999999"
+    print(f"فحص المفاتيح: طلب كود على رقم غير صالح ({probe_phone}) — مش بيتبعت كود لأي حد")
+    try:
+        from telethon.tl import types as _types
+        await client(functions.auth.SendCodeRequest(
+            phone_number=probe_phone, api_id=int(api_id), api_hash=api_hash,
+            settings=_types.CodeSettings()))
+        print("   ⚠️ تليجرام قبل الطلب من غير اعتراض — يعني الـapi pair سليم.")
+        verdict = True
+    except Exception as exc:                              # noqa: BLE001
+        name = type(exc).__name__
+        print(f"   الرد: {name}: {str(exc)[:160]}")
+        if name in ("ApiIdInvalidError", "ApiIdPublishedFloodError"):
+            print("   ❌ ⇒ المشكلة في الـapi_id/api_hash نفسهم.")
+            verdict = False
+        else:
+            print("   ✅ ⇒ الـapi pair سليم (تليجرام راح يفحص الرقم) — المشكلة في الرقم/الحساب.")
+            verdict = True
+    try:
+        await client.disconnect()
+    except Exception:                                     # noqa: BLE001
+        pass
+    return 0 if verdict else 1
+
+
+async def qr_login_flow(entries) -> int:
+    """دخول بلينك QR — مناسب لو الكود مش واصل."""
+    try:
+        from telethon import TelegramClient
+        from telethon.sessions import StringSession
+    except ImportError:
+        print("❌ telethon مش متاح. جرّب: ~/bot/xvenv/bin/python ~/relogin.py --qr")
+        return 1
+    api = read_api()
+    if not api:
+        print("❌ مش لاقي api_id/api_hash في إعدادات البوت.")
+        return 1
+    api_id, api_hash, _src = api
+    client = TelegramClient(StringSession(), api_id, api_hash)
+    await client.connect()
+    try:
+        while not await client.is_user_authorized():
+            qr = await client.qr_login()
+            print("افتح تليجرام ← Settings ← Devices ← Link Desktop Device")
+            print("أو انسخ اللينك ده وابعته لنفسك في Saved Messages ودوس عليه:")
+            print(qr.url, flush=True)
+            try:
+                await qr.wait(120)
+            except asyncio.TimeoutError:
+                print("اللينك انتهى — بجدد…")
+                continue
+        me = await client.get_me()
+        account = str(getattr(me, "id", "") or "")
+        print(f"ACCOUNT_ID={account}")
+        print(f"دخلت بحساب: {_describe(me)}")
+        print(f"رقم الحساب عند تليجرام: {phone_digits(getattr(me, 'phone', '') or '') or 'مش راجع'}")
+        if EXPECT_ID and account != EXPECT_ID:
+            print(f"⚠️  ده مش الحساب المتوقع ({EXPECT_ID}).")
+            if input("أكمل بالحساب ده؟ ").strip().lower() != "yes":
+                print("اتلغى — مفيش أي كتابة.")
+                return 0
+        session_str = client.session.save()
+        if not session_str or len(session_str) < 50:
+            print("❌ الجلسة مش سليمة — مفيش كتابة")
+            return 1
+        n = write_session(entries, session_str)
+        print(f"✅ اتكتبت في {n} ملف. مفيش قيمة اتطبعت.")
+        return 0 if n else 1
+    except Exception as exc:                              # noqa: BLE001
+        print(f"❌ فشل: {type(exc).__name__}")
+        return 1
+    finally:
+        try:
+            await client.disconnect()
+        except Exception:                                 # noqa: BLE001
+            pass
 
 
 async def run() -> int:
@@ -351,6 +502,20 @@ async def run() -> int:
 
 
 def main() -> int:
+    ap = argparse.ArgumentParser(description="تسجيل دخول جديد للبوت على الموبايل")
+    ap.add_argument("--diagnose", action="store_true", help="افحص api_id/api_hash من غير كود ومن غير كتابة")
+    ap.add_argument("--qr", action="store_true", help="دخول بلينك QR بدل الكود")
+    a = ap.parse_args()
+    if a.diagnose:
+        return asyncio.run(diagnose())
+    if a.qr:
+        rows = scan_files()
+        print_table(rows)
+        ents = [e for e in (_entry_of(r["path"]) for r in rows if r["writable"]) if e]
+        if not ents:
+            print("❌ مفيش ملف إعدادات صالح للكتابة.")
+            return 1
+        return asyncio.run(qr_login_flow(ents))
     return asyncio.run(run())
 
 
