@@ -21,6 +21,7 @@ import asyncio
 import getpass
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -44,6 +45,28 @@ SCAN_DEPTH = 3
 ID_KEYS = ("api_id", "apiId", "api-id", "API_ID")
 HASH_KEYS = ("api_hash", "apiHash", "api-hash", "API_HASH")
 SESSION_KEYS = ("session", "string_session", "stringSession", "session_string", "ss", "session_str")
+
+
+
+AR_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+
+
+def normalize_phone(raw) -> str:
+    """ينضّف الرقم: مسافات/شرطات/أقواس/نقط · 00 → + · أرقام عربية → إنجليزية."""
+    s = str(raw or "").translate(AR_DIGITS)
+    s = re.sub(r"[\s\-()._/]", "", s)
+    if s.startswith("00"):
+        s = "+" + s[2:]
+    body = "".join(ch for ch in s if ch.isdigit())
+    # رقم محلي مصري من غير كود الدولة: 11 رقم بيبدأ بـ0 → +20
+    if not s.startswith("+") and len(body) == 11 and body.startswith("0"):
+        return "+20" + body[1:]
+    return ("+" + body) if body else ""
+
+
+def phone_digits(num: str) -> str:
+    """الشكل اللي تليجرام بيشوفه: أرقام بس من غير +."""
+    return "".join(ch for ch in str(num or "") if ch.isdigit())
 
 
 def _dicts_in(cfg):
@@ -255,12 +278,40 @@ async def run() -> int:
         return 0
 
     print(f"الحساب المتوقع: الرئيسي — {DEFAULT_PHONE}  (id {EXPECT_ID})")
-    phone = (input(f"رقم تليجرام [افتراضي {DEFAULT_PHONE}]: ").strip() or DEFAULT_PHONE)
+    raw = (input(f"رقم تليجرام [افتراضي {DEFAULT_PHONE}]: ").strip() or DEFAULT_PHONE)
+    phone = normalize_phone(raw)
+    if not phone or len(phone_digits(phone)) < 8:
+        print(f"❌ الرقم مش صالح: {raw!r}")
+        return 1
+    print(f"هبعت الكود على: {phone_digits(phone)}")
     client = TelegramClient(StringSession(), api_id, api_hash)
     await client.connect()
     try:
-        if not await client.is_user_authorized():
-            sent = await client.send_code_request(phone)
+        tries = 0
+        while not await client.is_user_authorized():
+            tries += 1
+            try:
+                sent = await client.send_code_request(phone)
+            except Exception as exc:                      # noqa: BLE001
+                name = type(exc).__name__
+                if name == "PhoneNumberInvalidError":
+                    print(f"❌ تليجرام رفض الرقم ده ({phone_digits(phone)}).")
+                    print("   اتأكد من الرقم المسجّل على الحساب في Settings ← Edit Profile في تليجرام.")
+                elif name == "FloodWaitError":
+                    print(f"❌ تليجرام طالب استنى {getattr(exc, 'seconds', '؟')} ثانية قبل محاولة تانية.")
+                    return 1
+                else:
+                    print(f"❌ مش قادر أبعت الكود: {name}")
+                if tries >= 3:
+                    print("مفيش كتابة — الملفات زي ما هي.")
+                    return 1
+                again = input("اكتب رقم تاني (أو Enter للخروج): ").strip()
+                if not again:
+                    print("مفيش كتابة — الملفات زي ما هي.")
+                    return 1
+                phone = normalize_phone(again)
+                print(f"هبعت الكود على: {phone_digits(phone)}")
+                continue
             code = input("الكود اللي وصلك على تليجرام: ").strip()
             try:
                 await client.sign_in(phone=phone, code=code, phone_code_hash=sent.phone_code_hash)
@@ -274,6 +325,7 @@ async def run() -> int:
         account = str(getattr(me, "id", "") or "")
         print(f"ACCOUNT_ID={account}")
         print(f"دخلت بحساب: {_describe(me)}")
+        print(f"رقم الحساب عند تليجرام: {phone_digits(getattr(me, 'phone', '') or '') or 'مش راجع'}")
         if EXPECT_ID and account != EXPECT_ID:
             print(f"⚠️  ده مش الحساب المتوقع ({EXPECT_ID}).")
             print("   لو البوت بيشتغل بالحساب ده فعلًا اكتب yes، غير كده اكتب n.")
