@@ -65,20 +65,31 @@ ID_KEYS = ("api_id", "apiId", "api-id", "API_ID")
 HASH_KEYS = ("api_hash", "apiHash", "api-hash", "API_HASH")
 
 
-def _pick(cfg: dict):
-    api_id = api_hash = ""
-    for k in ID_KEYS:
-        v = cfg.get(k)
-        if v not in (None, ""):
-            api_id = str(v).strip()
-            break
-    for k in HASH_KEYS:
-        v = cfg.get(k)
-        if v not in (None, ""):
-            api_hash = str(v).strip()
-            break
-    if api_id.isdigit() and len(api_hash) >= 20:
-        return int(api_id), api_hash
+def _as_dicts(obj):
+    """كل الكائنات من أي شكل: dict → [dict] · list → العناصر اللي dict · غير كده → [].
+    ملف إعدادات البوت ممكن يكون قائمة، مش كائن — وده كان بيوقّع السكربت."""
+    if isinstance(obj, dict):
+        return [obj]
+    if isinstance(obj, list):
+        return [it for it in obj if isinstance(it, dict)]
+    return []
+
+
+def _pick(cfg):
+    for d in _as_dicts(cfg):
+        api_id = api_hash = ""
+        for k in ID_KEYS:
+            v = d.get(k)
+            if v not in (None, ""):
+                api_id = str(v).strip()
+                break
+        for k in HASH_KEYS:
+            v = d.get(k)
+            if v not in (None, ""):
+                api_hash = str(v).strip()
+                break
+        if api_id.isdigit() and len(api_hash) >= 20:
+            return int(api_id), api_hash
     return None
 
 
@@ -95,7 +106,7 @@ def _scan_for(check):
                 if len(rel.parts) > SCAN_DEPTH or any(p.startswith(".git") for p in rel.parts):
                     continue
                 try:
-                    cfg = json.loads(path.read_text(encoding="utf-8-sig")) or {}
+                    cfg = json.loads(path.read_text(encoding="utf-8-sig"))
                 except (OSError, ValueError):
                     continue
                 got = check(cfg)
@@ -110,7 +121,7 @@ def read_api():
     for path in CANDIDATES:
         try:
             if path.is_file():
-                got = _pick(json.loads(path.read_text(encoding="utf-8-sig")) or {})
+                got = _pick(json.loads(path.read_text(encoding="utf-8-sig")))
                 if got:
                     return got[0], got[1], str(path)
         except (OSError, ValueError):
@@ -125,16 +136,19 @@ def read_api():
     return None
 
 
-def _tok_of(cfg: dict):
-    tok = str(cfg.get("token") or cfg.get("gh_token") or "").strip()
-    return (tok, "") if tok else None
+def _tok_of(cfg):
+    for d in _as_dicts(cfg):
+        tok = str(d.get("token") or d.get("gh_token") or "").strip()
+        if tok:
+            return (tok, "")
+    return None
 
 
 def read_token():
     for path in TOKEN_FILES:
         try:
             if path.is_file():
-                cfg = json.loads(path.read_text(encoding="utf-8-sig")) or {}
+                cfg = json.loads(path.read_text(encoding="utf-8-sig"))
                 if str(cfg.get("token") or "").strip():
                     return str(cfg["token"]).strip(), str(path)
         except (OSError, ValueError):
@@ -202,8 +216,13 @@ def check_only(repo: str, secret: str) -> int:
 
 
 async def login_and_save(repo: str, secret: str, expect: str, phone: str) -> int:
-    from telethon import TelegramClient
-    from telethon.sessions import StringSession
+    try:
+        from telethon import TelegramClient
+        from telethon.sessions import StringSession
+    except ImportError:
+        print("❌ telethon مش متاح في البايثون ده.")
+        print("   جرّب: ~/bot/xvenv/bin/python ~/gs.py --repo ... --secret ...")
+        return 1
 
     found = read_api()
     if not found:
