@@ -6,6 +6,8 @@
     python3 ~/relogin.py
 
 - بيقرا `api_id`/`api_hash` من إعدادات البوت على الجهاز (مش بيسأل عليهم).
+- **بيستحمل أي شكل ملف**: كائن (dict) · قائمة (list) جواها كائن · `null` · ملف مش JSON.
+  أي ملف غريب بيتخطاه ويقول اسمه، ومش بيقع.
 - بيسأل: رقم تليجرام، الكود اللي وصلك، وباسورد التحقق بخطوتين لو الحساب فيه.
 - **بيطبع اسم الحساب اللي دخل قبل أي كتابة**، ويسألك تتأكد.
 - لو الحساب مش المتوقع (الرئيسي · 7905295132) بيحذّرك — ويكمّل بس لو أنت أكدت.
@@ -44,36 +46,73 @@ HASH_KEYS = ("api_hash", "apiHash", "api-hash", "API_HASH")
 SESSION_KEYS = ("session", "string_session", "stringSession", "session_string", "ss", "session_str")
 
 
-def _pick(cfg: dict):
-    api_id = api_hash = ""
-    for k in ID_KEYS:
-        v = cfg.get(k)
-        if v not in (None, ""):
-            api_id = str(v).strip()
-            break
-    for k in HASH_KEYS:
-        v = cfg.get(k)
-        if v not in (None, ""):
-            api_hash = str(v).strip()
-            break
-    if api_id.isdigit() and len(api_hash) >= 20:
-        return int(api_id), api_hash
+def _dicts_in(cfg):
+    """كل الكائنات اللي جوّه الملف — سواء الملف نفسه كائن أو قائمة كائنات."""
+    if isinstance(cfg, dict):
+        yield cfg
+    elif isinstance(cfg, list):
+        for it in cfg:
+            if isinstance(it, dict):
+                yield it
+
+
+def _pick(cfg):
+    """(api_id, api_hash) من أي شكل — أو None."""
+    for d in _dicts_in(cfg):
+        api_id = api_hash = ""
+        for k in ID_KEYS:
+            v = d.get(k)
+            if v not in (None, ""):
+                api_id = str(v).strip()
+                break
+        for k in HASH_KEYS:
+            v = d.get(k)
+            if v not in (None, ""):
+                api_hash = str(v).strip()
+                break
+        if api_id.isdigit() and len(api_hash) >= 20:
+            return int(api_id), api_hash
     return None
 
 
-def _read_json(path: Path):
+def _load(path: Path):
+    """(kind, data) — kind: dict / list / null / مش-JSON / مش-مقروء."""
     try:
-        return json.loads(path.read_text(encoding="utf-8-sig")) or {}
-    except (OSError, ValueError):
-        return None
+        raw = path.read_text(encoding="utf-8-sig")
+    except OSError:
+        return "مش-مقروء", None
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return "مش-JSON", None
+    if data is None:
+        return "null", None
+    if isinstance(data, dict):
+        return "dict", data
+    if isinstance(data, list):
+        return "list", data
+    return "شكل-تاني", data
+
+
+def _entry_of(path: Path):
+    """(path, kind, root, idx) — idx = مكان الكائن جوه القائمة، أو None."""
+    kind, data = _load(path)
+    if kind in ("dict", "list"):
+        if _pick(data):
+            if kind == "dict":
+                return (path, kind, data, None)
+            for i, it in enumerate(data):
+                if isinstance(it, dict) and _pick(it):
+                    return (path, kind, data, i)
+    return None
 
 
 def read_api():
     for path in CANDIDATES:
         if path.is_file():
-            cfg = _read_json(path)
-            if cfg:
-                got = _pick(cfg)
+            kind, data = _load(path)
+            if kind in ("dict", "list"):
+                got = _pick(data)
                 if got:
                     return got[0], got[1], str(path)
     for base in SCAN_DIRS:
@@ -87,9 +126,9 @@ def read_api():
                     continue
                 if len(rel.parts) > SCAN_DEPTH or any(p.startswith(".git") for p in rel.parts):
                     continue
-                cfg = _read_json(path)
-                if cfg:
-                    got = _pick(cfg)
+                kind, data = _load(path)
+                if kind in ("dict", "list"):
+                    got = _pick(data)
                     if got:
                         return got[0], got[1], str(path)
         except OSError:
@@ -105,51 +144,73 @@ def _looks_like_session(v) -> bool:
     return isinstance(v, str) and len(v) >= 200 and v[:1] == "1"
 
 
-def find_session_files():
-    """كل ملف إعدادات فيه api_id/api_hash — وده اللي البوت بيقرا منه."""
-    found = []
-    for path in CANDIDATES:
-        if path.is_file():
-            cfg = _read_json(path)
-            if cfg and _pick(cfg):
-                found.append((path, cfg))
-    for base in SCAN_DIRS:
-        try:
-            if not base.is_dir():
-                continue
-            for path in sorted(base.rglob("*.json")):
-                if any(p.startswith(".git") for p in path.parts):
-                    continue
-                if any(path == f[0] for f in found):
-                    continue
-                cfg = _read_json(path)
-                if cfg and _pick(cfg):
-                    found.append((path, cfg))
-        except OSError:
-            continue
-    return found
-
-
 def session_key_of(cfg: dict) -> str:
+    if not isinstance(cfg, dict):
+        return "session"
     for k in SESSION_KEYS:
         if _looks_like_session(cfg.get(k)):
             return k
     return "session"
 
 
-def write_session(files, session_str: str) -> int:
+def scan_files():
+    """كل ملفات JSON تحت مجلدات البوت — (المسار، النوع، فيه api؟، مفتاح الجلسة؟، صالح للكتابة؟)."""
+    seen, rows = set(), []
+    paths = [p for p in CANDIDATES if p.is_file()]
+    for base in SCAN_DIRS:
+        try:
+            if base.is_dir():
+                for path in sorted(base.rglob("*.json")):
+                    if any(p.startswith(".git") for p in path.parts):
+                        continue
+                    paths.append(path)
+        except OSError:
+            continue
+    for path in paths:
+        try:
+            key = str(path.resolve())
+        except OSError:
+            key = str(path)
+        if key in seen:
+            continue
+        seen.add(key)
+        kind, data = _load(path)
+        has_api = bool(_pick(data)) if kind in ("dict", "list") else False
+        entry = _entry_of(path)
+        sess_key = ""
+        if entry:
+            inner = entry[2] if entry[3] is None else entry[2][entry[3]]
+            sess_key = session_key_of(inner) if any(_looks_like_session(inner.get(k)) for k in SESSION_KEYS) else ""
+        rows.append({"path": path, "kind": kind, "api": has_api,
+                     "session_key": sess_key, "writable": bool(entry)})
+    return rows
+
+
+def print_table(rows) -> None:
+    print(f"{'الملف':52s} {'النوع':10s} {'api؟':6s} {'جلسة؟':8s} {'هكتب؟':6s}")
+    print("-" * 88)
+    for r in rows:
+        print(f"{str(r['path'])[-52:]:52s} {r['kind']:10s} "
+              f"{('نعم' if r['api'] else 'لأ'):6s} {(r['session_key'] or 'لأ'):8s} "
+              f"{('نعم' if r['writable'] else 'لأ'):6s}")
+
+
+def write_session(entries, session_str: str) -> int:
     stamp = time.strftime("%Y%m%d-%H%M%S")
     ok = 0
-    for path, cfg in files:
-        key = session_key_of(cfg)
+    for path, kind, root, idx in entries:
+        inner = root if idx is None else root[idx]
+        key = session_key_of(inner)
         try:
             backup = path.with_suffix(path.suffix + f".bak-{stamp}")
             backup.write_bytes(path.read_bytes())
-            cfg[key] = session_str
-            path.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+            inner[key] = session_str
+            if idx is not None:
+                root[idx] = inner
+            path.write_text(json.dumps(root, ensure_ascii=False, indent=2), encoding="utf-8")
             print(f"  ✅ {path}  (مفتاح: {key}) · نسخة احتياطية: {backup.name}")
             ok += 1
-        except OSError as exc:
+        except (OSError, TypeError, IndexError) as exc:
             print(f"  ❌ {path}: {type(exc).__name__}")
     return ok
 
@@ -162,25 +223,33 @@ def _describe(me) -> str:
 
 
 async def run() -> int:
-    from telethon import TelegramClient
-    from telethon.sessions import StringSession
+    try:
+        from telethon import TelegramClient
+        from telethon.sessions import StringSession
+    except ImportError:
+        print("❌ telethon مش متاح في البايثون ده.")
+        print("   جرّب: ~/bot/xvenv/bin/python ~/relogin.py")
+        return 1
 
     api = read_api()
     if not api:
         print("❌ مش لاقي api_id/api_hash في إعدادات البوت على الجهاز.")
+        print("   الملفات اللي شفتها تحت — لو واحد فيهم فيه البيانات قوللي اسمه:")
+        print_table(scan_files())
         return 1
     api_id, api_hash, src = api
     print(f"api_id/api_hash: ✅ من {src}")
 
-    files = find_session_files()
-    if not files:
-        print("❌ مش لاقي ملف إعدادات البوت — مش هكتب في أي حاجة.")
+    rows = scan_files()
+    print_table(rows)
+    entries = [_entry_of(r["path"]) for r in rows if r["writable"]]
+    entries = [e for e in entries if e]
+    if not entries:
+        print("❌ مفيش ملف إعدادات صالح للكتابة — مش هكتب في أي حاجة.")
         return 1
-    print("ملفات الجلسة اللي هلاقيها:")
-    for path, cfg in files:
-        print(f"  - {path}  (مفتاح الجلسة: {session_key_of(cfg)})")
+    print(f"\nهكتب في {len(entries)} ملف.")
 
-    ans = input("نكتب الجلسة الجديدة في الملفات دي؟ اكتب yes للمتابعة: ").strip().lower()
+    ans = input("أكمل؟ اكتب yes للمتابعة: ").strip().lower()
     if ans != "yes":
         print("اتلغى — مفيش أي حاجة اتغيرت.")
         return 0
@@ -215,8 +284,8 @@ async def run() -> int:
         if not session_str or len(session_str) < 50:
             print("❌ الجلسة مش سليمة — مفيش كتابة")
             return 1
-        n = write_session(files, session_str)
-        print(f"✅ اتكتبت في {n} ملف. مفيش قيمة اتطبعت.")
+        n = write_session(entries, session_str)
+        print(f"✅ اتكتبت في {n} ملف. مفيش قيمة اتطبع��.")
         print("اقفل البوت وافتحه تاني عشان يقرا الجلسة الجديدة.")
         return 0 if n else 1
     except Exception as exc:                              # noqa: BLE001
