@@ -102,10 +102,25 @@ def gh(path, token, method="GET", body=None):
         return r.status, (json.loads(raw) if raw else {})
 
 
+def gh_raw(path, token) -> bytes:
+    """قراءة خام — بتشتغل مع أي حجم (contents بيرجّع content فاضي فوق 1 ميجا)."""
+    req = urllib.request.Request(
+        "https://api.github.com" + path,
+        headers={"Authorization": f"Bearer {token}",
+                 "Accept": "application/vnd.github.raw"})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        return r.read()
+
+
 def fetch_queue(repo, token):
-    import base64
+    """(sha, نص) — الـsha من contents، والنص من git blobs (مش contents)."""
     st, d = gh(f"/repos/{repo}/contents/{QUEUE_PATH}?ref=main", token)
-    return d["sha"], base64.b64decode(d["content"]).decode("utf-8")
+    sha = (d or {}).get("sha") or ""
+    size = (d or {}).get("size")
+    if not sha:
+        raise RuntimeError(f"مش لاقي sha لـ{QUEUE_PATH} (HTTP {st})")
+    raw = gh_raw(f"/repos/{repo}/git/blobs/{sha}", token)
+    return sha, size, raw.decode("utf-8", "replace")
 
 
 def host_of(url: str) -> str:
@@ -202,14 +217,33 @@ def main() -> int:
         sha = ""
         print(f"قراءة محلية: {a.queue_file}")
     else:
-        token, src = read_token()
+        token = (os.environ.get("GH_TOKEN") or "").strip()
+        src = "متغير البيئة GH_TOKEN" if token else ""
+        if not token:
+            token, src = read_token()
         if not token:
             print("❌ مش لاقي توكن جيت هاب على الجهاز.")
             return 1
-        sha, raw = fetch_queue(a.repo, token)
-        print(f"queue.json من {a.repo} · sha {sha[:10]}")
+        try:
+            sha, size, raw = fetch_queue(a.repo, token)
+        except urllib.error.HTTPError as e:
+            print(f"❌ مش قادر أقرا {QUEUE_PATH}: HTTP {e.code}")
+            return 1
+        except RuntimeError as e:
+            print(f"❌ {e}")
+            return 1
+        print(f"queue.json من {a.repo} · {len(raw)} حرف · {size} بايت · sha {sha[:10]}")
+        if not raw.strip() or not raw.lstrip()[:1] in ("{", "["):
+            print(f"❌ مقدرتش أقرا {QUEUE_PATH} (حجمه {size} بايت · الرد {len(raw)} حرف)")
+            print(f"   أول 120 حرف: {raw[:120]!r}")
+            return 1
 
-    data = json.loads(raw)
+    try:
+        data = json.loads(raw)
+    except ValueError as e:
+        print(f"❌ {QUEUE_PATH} مش JSON صالح: {e} · طول النص {len(raw)} حرف")
+        print(f"   أول 120 حرف: {raw[:120]!r}")
+        return 1
     jobs = data.get("jobs") or []
     targets = [j for j in jobs
                if j.get("state") == "blocked"
