@@ -159,6 +159,9 @@ def load_accounts(args):
             for v in lists.values():
                 handles += v
             info["source"] = "كل القوايم (" + " · ".join(f"«{k}» {len(v)}" for k, v in lists.items()) + ")"
+            if not handles and legacy:
+                handles = list(legacy)
+                info["source"] += " — القوايم فاضية، بشتغل على الملف القديم"
         else:
             handles = list(legacy)
             info["source"] = "ملف الحسابات القديم (مفيش ملف قوايم)"
@@ -375,6 +378,24 @@ def scan_account(gd, h, args, backoff, measure_dir=None):
         return res, kind
 
 
+def preflight_upload(args):
+    """بيقول هل الرفع هينفع قبل ما يبدأ (توكن + صلاحية الكتابة على الريبو)."""
+    token = find_token(args)
+    if not token:
+        return False, "مفيش توكن جيت هاب على التليفون — هيشتغل محلي بس، ومفيش رفع"
+    st, js = gh_api(token, "GET", "/user")
+    if st != 200:
+        return False, f"التوكن مش شغال (HTTP {st})"
+    login = js.get("login", "?")
+    st2, js2 = gh_api(token, "GET", f"/repos/{args.repo}")
+    if st2 != 200:
+        return False, f"التوكن شغال ({login}) بس مش شايف الريبو {args.repo} (HTTP {st2})"
+    perms = js2.get("permissions") or {}
+    if not perms.get("push"):
+        return False, f"التوكن ({login}) مقدرش يكتب على {args.repo}"
+    return True, f"جاهز — {login} → {args.repo}:{args.remote_path}"
+
+
 def fmt_size(n):
     if n >= 1024 * 1024:
         return f"{n / (1024 * 1024):.1f} ميجا"
@@ -503,6 +524,11 @@ def main(argv=None):
             log(f"   الداتا: ~{fmt_size(est_b)} (بمتوسط {fmt_size(avg_b)} للحساب — حد أعلى، الشبكة مضغوطة)")
         else:
             log("   الداتا: مش مقيسة (شغّل من غير --no-measure)")
+        if args.no_upload:
+            log("   الرفع: مقفول بـ --no-upload")
+        else:
+            ok, msg = preflight_upload(args)
+            log(f"   الرفع: {'✅ ' if ok else '⚠️ '}{msg}")
         log("\nللتشغيل الكامل: python3 ~/xscan.py")
         return 0
 
