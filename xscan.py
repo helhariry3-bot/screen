@@ -33,7 +33,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-VERSION = "xscan 1.3.3 (2027-01-02)"
+VERSION = "xscan 1.3.4 (2027-01-02)"
 MEDIA_HOSTS = ("video.twimg.com", "pbs.twimg.com", "ton.twitter.com")
 HEADER_RE = re.compile(r"^#+\s*(?:قايمة|قائمة|قائمه|list)\s*[:：]?\s*(.+?)\s*$", re.I)
 HANDLE_RE = re.compile(r"^[A-Za-z0-9_.]{1,15}$")
@@ -234,6 +234,17 @@ def classify(code, err):
     if "timeout" in e or "timed out" in e:
         return "timeout"
     return "error"
+
+
+def err_tail(err, n=8):
+    """آخر سطور مفيدة من stderr بتاع gallery-dl، من غير سطور كتابة الصفحات."""
+    out = []
+    for line in (err or "").splitlines():
+        s = line.strip()
+        if not s or "Writing '" in s:
+            continue
+        out.append(s[:220])
+    return out[-n:]
 
 
 def run_one(gd, handle, args, measure_dir=None):
@@ -732,6 +743,7 @@ def main(argv=None):
     ap.add_argument("--backoff", default="60,180,300", help="انتظار 429 بالثواني")
     ap.add_argument("--token-file", default="", help="ملف فيه توكن جيت هاب")
     ap.add_argument("--sleep-request", default="1.0", help="ثواني بين طلبات gallery-dl جوّا الحساب (فاضي = افتراضي الأداة)")
+    ap.add_argument("--slow-log", type=int, default=120, help="يطبع تفصيل وقت + آخر سطور gallery-dl لأي حساب ياخد أكتر من كده")
     ap.add_argument("--max-mb", type=float, default=0, help="يقف عند حد داتا بالميجا (0 = مفيش حد)")
     ap.add_argument("--no-upload", action="store_true")
     ap.add_argument("--no-measure", action="store_true", help="ميقيسش الداتا في المعاينة")
@@ -914,10 +926,16 @@ def main(argv=None):
             log(f"   ⚠️ {kind} عند {h} بس فيه {len(res['urls'])} رابط — باخدهم")
             kind = None
         sz = (f" · {res.get('pages', 0)} صفحة" if res.get("pages") else "") + (f" · {fmt_size(res['bytes'])}" if res["bytes"] else "")
+        if res["sec"] >= args.slow_log:
+            log(f"   ⏱ {h}: {res['sec']}ث · {res.get('pages', 0)} صفحة · {len(res['urls'])} رابط — آخر سطور gallery-dl:")
+            for ln in err_tail(res["err"], 8):
+                log("      " + ln)
         ok_acc = False
         if kind:
             fails.append({"handle": h, "kind": kind, "err": res["err"][:300]})
             log(f"[{i}/{len(todo)}] {h}: ❌ {kind}{sz}")
+            for ln in err_tail(res["err"], 4):
+                log("      " + ln)
         elif not res["urls"]:
             nomedia += 1
             ok_acc = True
