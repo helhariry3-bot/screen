@@ -488,8 +488,14 @@ def signal_report(sig):
         out.append("   مسار افتراضي: مفيش → مش معروف")
     if sig["operstate"]:
         name, stt = sig["operstate"]
-        good = stt.lower() == "up"
-        out.append(f"   {name}/operstate: {stt or '?'} → " + ("واي فاي ✅" if good else "مش دليل"))
+        others = bool(sig["routes"]) or sig["termux"] is not None
+        if stt.lower() == "up" and others:
+            verdict = "واي فاي ✅"
+        elif stt.lower() == "up":
+            verdict = "مش دليل لوحدها (مفيش إشارة تانية) → مش معروف"
+        else:
+            verdict = "مش دليل"
+        out.append(f"   {name}/operstate: {stt or '?'} → {verdict}")
     else:
         out.append("   wlan0/operstate: مش موجود → مش معروف")
     if sig["termux"]:
@@ -504,13 +510,14 @@ def signal_report(sig):
 
 
 def is_wifi(sig):
-    """أي إشارة إيجابية كافية — مش لازم كلها تتفق."""
+    """أي إشارة إيجابية كافية. `operstate=up` لوحدها (مفيش أي إشارة تانية) = مش معروف."""
     for i in sig["routes"]:
         if i.startswith(("wlan", "wifi", "ap")):
             return True
-    if sig["operstate"] and sig["operstate"][1].lower() == "up":
-        return True
     if sig["termux"] and sig["termux"][0] == "wifi":
+        return True
+    if (sig["operstate"] and sig["operstate"][1].lower() == "up"
+            and (sig["routes"] or sig["termux"])):
         return True
     return False
 
