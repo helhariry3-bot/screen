@@ -33,7 +33,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-VERSION = "xscan 1.3 (2027-01-02)"
+VERSION = "xscan 1.3.1 (2027-01-02)"
 MEDIA_HOSTS = ("video.twimg.com", "pbs.twimg.com", "ton.twitter.com")
 HEADER_RE = re.compile(r"^#+\s*(?:قايمة|قائمة|قائمه|list)\s*[:：]?\s*(.+?)\s*$", re.I)
 HANDLE_RE = re.compile(r"^[A-Za-z0-9_.]{1,15}$")
@@ -403,6 +403,7 @@ def push_file(token, repo, remote_path, data_bytes, message, branch):
 
 # ------------------------------------------------------------------------- wifi
 def wifi_state():
+    """ناتج termux-wifi-connectioninfo. COMPLETED = واي فاي. أي حالة تانية = مش إشارة (مش «داتا»)."""
     exe = shutil.which("termux-wifi-connectioninfo")
     if not exe:
         return None
@@ -410,12 +411,11 @@ def wifi_state():
         r = subprocess.run([exe], capture_output=True, text=True, timeout=15)
         d = json.loads(r.stdout or "{}")
         stt = (d.get("supplicant_state") or "").upper()
-        ssid = d.get("ssid") or ""
         if stt == "COMPLETED":
-            return ("wifi", f"supplicant=COMPLETED ssid={ssid or '?'}")
+            return ("wifi", "supplicant=COMPLETED")
         if stt:
-            return ("mobile", f"supplicant={stt}")
-        return (None, f"supplicant=?? ssid={ssid or '?'}")
+            return (None, f"supplicant={stt}")
+        return (None, "supplicant=??")
     except Exception:
         return None
 
@@ -460,13 +460,30 @@ def sig_text(sig):
     return " · ".join(parts)
 
 
+MOBILE_IFACES = ("rmnet", "ccmni", "pdp", "clat", "v4-")
+
+
+def net_kind(sig):
+    """wifi / mobile / unknown. «داتا» بتتحكم من واجهات الموبايل بس — مش من supplicant."""
+    if is_wifi(sig):
+        return "wifi"
+    for i in sig["routes"]:
+        if i.startswith(MOBILE_IFACES):
+            return "mobile"
+    return "unknown"
+
+
 def signal_report(sig):
-    """لوج لكل إشارة: اسمها وحكمها. (ssid بيتطبع للعرض بس — مفيش حكم عليه)"""
+    """لوج لكل إشارة: اسمها وحكمها."""
     out = []
     if sig["routes"]:
         for r in sig["routes"]:
-            good = r.startswith(("wlan", "wifi", "ap"))
-            out.append(f"   مسار افتراضي: {r} → " + ("واي فاي ✅" if good else "مش دليل على واي فاي (ومش دليل على داتا)"))
+            if r.startswith(("wlan", "wifi", "ap")):
+                out.append(f"   مسار افتراضي: {r} → واي فاي ✅")
+            elif r.startswith(MOBILE_IFACES):
+                out.append(f"   مسار افتراضي: {r} → داتا موبايل")
+            else:
+                out.append(f"   مسار افتراضي: {r} → مش دليل")
     else:
         out.append("   مسار افتراضي: مفيش → مش معروف")
     if sig["operstate"]:
@@ -480,7 +497,9 @@ def signal_report(sig):
         out.append(f"   termux-wifi-connectioninfo: {sig['termux'][1]} → " + ("واي فاي ✅" if good else "مش دليل"))
     else:
         out.append("   termux-wifi-connectioninfo: مش متاح أو مفيهاش نتيجة → مش معروف")
-    out.append("   الحكم: " + ("واي فاي ✅" if is_wifi(sig) else "مش معروف — وده مش معناها داتا"))
+    kind = net_kind(sig)
+    verdict = {"wifi": "واي فاي ✅", "mobile": "داتا موبايل", "unknown": "مش معروف — وده مش معناها داتا"}[kind]
+    out.append("   الحكم: " + verdict)
     return out
 
 
@@ -525,35 +544,39 @@ def data_guess(state_p, n):
 
 
 def net_gate(args, state_p, n):
-    """بوابة الشبكة: واي فاي → يكمّل · مش معروف → يسأل بالاستهلاك · مفيش نت → يقف."""
+    """واي فاي → يكمّل · داتا → يسأل بالاستهلاك · مش معروف → يكمّل من غير سؤال · مفيش نت → يقف."""
     sig = wifi_signals()
     for line in signal_report(sig):
         log(line)
     ev = sig_text(sig)
-    if is_wifi(sig):
+    kind = net_kind(sig)
+    if kind == "wifi":
         log("الشبكة: واي فاي ✅")
-        return True
-    if args.allow_mobile:
-        log(f"الشبكة: مش متأكد إنها واي فاي — بكمّل بـ--allow-mobile ({ev})")
         return True
     if not online():
         log(f"❌ مفيش اتصال بالنت أصلًا — مش هبدأ. ({ev})")
         return False
+    if kind == "unknown":
+        log(f"⚠️ مش معروف نوع الشبكة — بكمّل من غير سؤال. ({ev})")
+        return True
+    if args.allow_mobile:
+        log(f"الشبكة: داتا موبايل — بكمّل بـ--allow-mobile ({ev})")
+        return True
     guess = data_guess(state_p, n)
-    msg = (f"⚠️ مش متأكد إنك على واي فاي ({ev})\n"
+    msg = (f"⚠️ الشبكة داتا موبايل ({ev})\n"
            f"   المتوقع {guess} لـ{n} حساب.\n"
-           f"   أكمل على النت الحالي؟ [y/N] ")
+           f"   أكمل على الداتا؟ [y/N] ")
     if sys.stdin.isatty():
         try:
             ans = input(msg)
         except EOFError:
             ans = ""
         if ans.strip().lower() not in ("y", "yes", "نعم", "ايوة", "أيوه"):
-            log("وقفت. (لو متأكد إنك على واي فاي: --allow-mobile)")
+            log("وقفت. (لو عايز تكمل على الداتا: --allow-mobile)")
             return False
         log("بكمّل.")
         return True
-    log(f"⚠️ مش متأكد من الواي فاي — بكمّل (مفيش حد أرد عليه). المتوقع {guess}. ({ev})")
+    log(f"⚠️ الشبكة داتا موبايل ومفيش حد أرد عليه — بكمّل. المتوقع {guess}. ({ev})")
     return True
 
 
