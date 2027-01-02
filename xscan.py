@@ -33,7 +33,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-VERSION = "xscan 1.3.1 (2027-01-02)"
+VERSION = "xscan 1.3.2 (2027-01-02)"
 MEDIA_HOSTS = ("video.twimg.com", "pbs.twimg.com", "ton.twitter.com")
 HEADER_RE = re.compile(r"^#+\s*(?:قايمة|قائمة|قائمه|list)\s*[:：]?\s*(.+?)\s*$", re.I)
 HANDLE_RE = re.compile(r"^[A-Za-z0-9_.]{1,15}$")
@@ -730,6 +730,7 @@ def main(argv=None):
     ap.add_argument("--idle-timeout", type=int, default=1200, help="يقتل gallery-dl لو مفيش أي نشاط بالمدة دي")
     ap.add_argument("--retries", type=int, default=2)
     ap.add_argument("--retry-failed", action="store_true", help="يعيد الفاشلين اللي في xscan_failed.txt بس")
+    ap.add_argument("--recheck-empty", action="store_true", help="يعيد سرد الحسابات المسجلة «خلصت» ومالهاش صفوف (ممكن تكون فشلت)")
     ap.add_argument("--backoff", default="60,180,300", help="انتظار 429 بالثواني")
     ap.add_argument("--token-file", default="", help="ملف فيه توكن جيت هاب")
     ap.add_argument("--sleep-request", default="1.0", help="ثواني بين طلبات gallery-dl جوّا الحساب (فاضي = افتراضي الأداة)")
@@ -845,7 +846,12 @@ def main(argv=None):
             log(f"↩️ الملف القديم اتحفظ في {bak}")
     todo = [h for h in handles if h not in done]
     retry_mode = bool(args.retry_failed)
-    if retry_mode:
+    if args.recheck_empty:
+        have = accounts_in_file(out_p)
+        todo = [h for h in handles if h in done and h not in have]
+        retry_mode = True
+        log(f"إعادة اللي مسجل «خلص» ومالوش صفوف: {len(todo)} حساب")
+    elif retry_mode:
         fh = [r[0] for r in read_failed(failed_p)]
         have = accounts_in_file(out_p)
         todo = [h for h in fh if h not in have]
