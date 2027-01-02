@@ -5,7 +5,7 @@
 المبدأ المتفق عليه (١ يناير ٢٠٢٧): الموبايل يسرد واللينكات بس، والسيرفر ينزّل.
 
 - بيقرا الحسابات من نفس ملفات البوت: ~/bot/state/dance_lists.txt (+ dance_active.txt و dance_accounts.txt)
-- بيسرد كل حساب: gallery-dl -G --range 1-3 --cookies <cookies> https://x.com/<account>/timeline
+- بيسرد كل حساب: gallery-dl -G --cookies <cookies> https://x.com/<account>/timeline — من غير حد (كل بوستات الحساب)
 - بياخد السطور اللي بتبدأ بـ http، وبيسيب اللي بتبدأ بـ | (نسخ بأحجام تانية)
 - بيكتب سطر لكل ميديا: <account>\t<url>
 - بيرفع ملف الروابط والتقرير على ريبو البيانات الخاص (helhariry3-bot/tg-copy) على دفعات
@@ -32,7 +32,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-VERSION = "xscan 1.0 (2027-01-02)"
+VERSION = "xscan 1.1 (2027-01-02)"
 MEDIA_HOSTS = ("video.twimg.com", "pbs.twimg.com", "ton.twitter.com")
 HEADER_RE = re.compile(r"^#+\s*(?:قايمة|قائمة|قائمه|list)\s*[:：]?\s*(.+?)\s*$", re.I)
 TOKEN_RE = re.compile(r"(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})")
@@ -234,7 +234,12 @@ def classify(code, err):
 
 def run_one(gd, handle, args, measure_dir=None):
     url = f"https://x.com/{handle}/timeline"
-    cmd = [gd, "-G", "--range", str(args.range), "--cookies", str(args.cookies), url]
+    cmd = [gd, "-G"]
+    if args.range:
+        cmd += ["--range", str(args.range)]
+    if args.sleep_request:
+        cmd += ["-o", f"sleep-request={args.sleep_request}"]
+    cmd += ["--cookies", str(args.cookies), url]
     if measure_dir:
         cmd.insert(1, "--write-pages")
     t0 = time.time()
@@ -248,14 +253,16 @@ def run_one(gd, handle, args, measure_dir=None):
     err = (r.stderr or "").strip()
     urls, alts, other = parse_urls(r.stdout or "")
     nb = 0
+    npages = 0
     if measure_dir:
         for f in Path(measure_dir).glob("*"):
+            npages += 1
             try:
                 nb += f.stat().st_size
             except OSError:
                 pass
     return {"handle": handle, "urls": urls, "code": r.returncode, "err": err,
-            "sec": sec, "bytes": nb, "alts": alts, "other": other}
+            "sec": sec, "bytes": nb, "alts": alts, "other": other, "pages": npages}
 
 
 # ----------------------------------------------------------------------- جيت هاب
@@ -351,12 +358,57 @@ def wifi_state():
         stt = (d.get("supplicant_state") or "").upper()
         ssid = d.get("ssid") or ""
         if stt == "COMPLETED":
-            return ("wifi", ssid)
+            return ("wifi", f"supplicant=COMPLETED ssid={ssid or '?'}")
         if stt:
-            return ("mobile", ssid)
-        return (None, ssid)
+            return ("mobile", f"supplicant={stt}")
+        return (None, f"supplicant=?? ssid={ssid or '?'}")
     except Exception:
         return None
+
+
+def gd_config_note():
+    """هل فيه إعداد gallery-dl خارجي ممكن يحط حد؟ (بيقول المسار والحقول بس، مش المحتوى)."""
+    base = os.environ.get("XDG_CONFIG_HOME") or str(Path(os.path.expanduser("~")) / ".config")
+    p = Path(base) / "gallery-dl" / "config.json"
+    if not p.exists():
+        return None
+    t = read_text_file(p)
+    flags = [k for k in ("range", "limit", "retries", "sleep-request") if f'"{k}"' in t]
+    return str(p) + (f" — فيه: {', '.join(flags)}" if flags else " — مفيش range/limit")
+
+
+def route_iface():
+    """واجهة الشبكة اللي عليها المسار الافتراضي من /proc/net/route."""
+    try:
+        for line in Path("/proc/net/route").read_text().splitlines()[1:]:
+            f = line.split()
+            if len(f) > 2 and f[1] == "00000000":
+                return f[0]
+    except Exception:
+        return None
+    return None
+
+
+def net_verdict():
+    """(النوع, الدليل) — wifi / mobile / unknown. الحكم مش بيعتمد على اسم الشبكة."""
+    iface = route_iface()
+    w = wifi_state()
+    bits = []
+    if iface:
+        bits.append(f"route={iface}")
+    if w:
+        bits.append(w[1])
+    ev = " · ".join(bits) or "مفيش أي إشارة"
+    if iface:
+        if iface.startswith(("wlan", "wifi", "ap")):
+            return "wifi", ev
+        if iface.startswith(("rmnet", "ccmni", "pdp", "clat", "v4-", "rmnet_data")):
+            return "mobile", ev
+    if w and w[0] == "wifi":
+        return "wifi", ev
+    if w and w[0] == "mobile":
+        return "mobile", ev
+    return "unknown", ev
 
 
 # --------------------------------------------------------------------- ملفاتنا
@@ -457,7 +509,7 @@ def main(argv=None):
     ap.add_argument("--active", action="store_true", help="القايمة النشطة بس")
     ap.add_argument("--limit", type=int, default=0, help="أول كام حساب بس")
     ap.add_argument("--preview", type=int, default=0, help="معاينة: كام حساب (مفيش رفع ولا كتابة)")
-    ap.add_argument("--range", default="1-3", help="كام بوست من كل حساب (افتراضي 1-3)")
+    ap.add_argument("--range", default="", help="حد اختياري للبوستات (فاضي = كل البوستات)")
     ap.add_argument("--cookies", default="/storage/emulated/0/Download/x.com_cookies.txt")
     ap.add_argument("--gallery-dl", default="", help="مسار gallery-dl لو مش في PATH")
     ap.add_argument("--out", default="~/xmedia/x_media_links.tsv")
@@ -474,6 +526,8 @@ def main(argv=None):
     ap.add_argument("--retries", type=int, default=2)
     ap.add_argument("--backoff", default="60,180,300", help="انتظار 429 بالثواني")
     ap.add_argument("--token-file", default="", help="ملف فيه توكن جيت هاب")
+    ap.add_argument("--sleep-request", default="1.0", help="ثواني بين طلبات gallery-dl جوّا الحساب (فاضي = افتراضي الأداة)")
+    ap.add_argument("--max-mb", type=float, default=0, help="يقف عند حد داتا بالميجا (0 = مفيش حد)")
     ap.add_argument("--no-upload", action="store_true")
     ap.add_argument("--no-measure", action="store_true", help="ميقيسش الداتا في المعاينة")
     ap.add_argument("--allow-mobile", action="store_true", help="يشتغل على داتا الموبايل")
@@ -506,6 +560,13 @@ def main(argv=None):
         log("   اعرف مساره بأمر: which gallery-dl")
         return 2
     log(f"gallery-dl: {gd}")
+    note = gd_config_note()
+    if note:
+        log(f"إعداد gallery-dl: {note}")
+    if args.range:
+        log(f"⚠️ فيه حد بوستات متحدد: --range {args.range}")
+    else:
+        log("الحد: مفيش — كل بوستات الحساب")
 
     if not cookies.exists() or cookies.stat().st_size < 100:
         log(f"❌ ملف الكوكيز مش موجود أو فاضي: {cookies}")
@@ -513,14 +574,19 @@ def main(argv=None):
         return 2
     log(f"الكوكيز: {cookies} ({cookies.stat().st_size} بايت)")
 
-    w = wifi_state()
-    if w is None:
-        log("⚠️ مقدرتش أتأكد من الواي فاي (termux-api مش موجود؟) — بكمّل.")
-    elif w[0] != "wifi" and not args.allow_mobile:
-        log("❌ مش متصل بواي فاي — مش هبدأ على داتا الموبايل. (لو مصر: --allow-mobile)")
+    kind_net, ev = net_verdict()
+    if kind_net == "wifi":
+        log(f"الشبكة: واي فاي ✅ ({ev})")
+    elif args.allow_mobile:
+        log(f"الشبكة: {kind_net} — بكمّل لأنك دست --allow-mobile ({ev})")
+    elif kind_net == "mobile":
+        log(f"❌ الشبكة داتا موبايل — مش هبدأ. ({ev})")
+        log("   لو مصر: --allow-mobile")
         return 2
-    elif w[0] == "wifi":
-        log(f"واي فاي: {w[1] or 'متصل'}")
+    else:
+        log(f"❌ مش قادر أتأكد إنك على واي فاي — مش هبدأ على العمياني. ({ev})")
+        log("   لو متأكد إنك على واي فاي: --allow-mobile")
+        return 2
 
     backoff = [float(x) for x in str(args.backoff).split(",") if x.strip()]
 
@@ -545,6 +611,7 @@ def main(argv=None):
                 log(f"[{i}/{n}] {h}: ❌ {kind} · {res['sec']}ث · {res['err'][:120]}")
                 continue
             log(f"[{i}/{n}] {h}: {len(res['urls'])} رابط · {res['sec']}ث"
+                + (f" · {res['pages']} صفحة · ~{res['pages'] * 20} بوست" if res.get("pages") else "")
                 + (f" · {fmt_size(res['bytes'])}" if res['bytes'] else ""))
             for u in res["urls"][:3]:
                 log(f"    {h}\t{u}")
@@ -611,11 +678,19 @@ def main(argv=None):
     fails = []
     pushed = 0
     push_errs = 0
+    bytes_total = 0
+    stopped = False
     t_start = time.time()
     batch_no = 0
 
     for i, h in enumerate(todo, 1):
-        res, kind = scan_account(gd, h, args, backoff)
+        mdir = None
+        if not args.no_measure:
+            mdir = tempfile.mkdtemp(prefix="xscan_m_")
+        res, kind = scan_account(gd, h, args, backoff, measure_dir=mdir)
+        if mdir:
+            shutil.rmtree(mdir, ignore_errors=True)
+        bytes_total += res["bytes"]
         if kind == "auth":
             log(f"\n❌ الكوكيز مرفوضة (AuthRequired) عند {h} — وقفت.")
             log("   جدّد الكوكيز على تليفونك وشغّل نفس الأمر تاني — هيكمل من مكانه.")
@@ -624,25 +699,31 @@ def main(argv=None):
         if kind and res["urls"]:
             log(f"   ⚠️ {kind} عند {h} بس فيه {len(res['urls'])} رابط — باخدهم")
             kind = None
+        sz = (f" · {res.get('pages', 0)} صفحة" if res.get("pages") else "") + (f" · {fmt_size(res['bytes'])}" if res["bytes"] else "")
         if kind:
             fails.append({"handle": h, "kind": kind, "err": res["err"][:300]})
-            log(f"[{i}/{len(todo)}] {h}: ❌ {kind}")
+            log(f"[{i}/{len(todo)}] {h}: ❌ {kind}{sz}")
         elif not res["urls"]:
             nomedia += 1
-            log(f"[{i}/{len(todo)}] {h}: مفيش ميديا · {res['sec']}ث")
+            log(f"[{i}/{len(todo)}] {h}: مفيش ميديا · {res['sec']}ث{sz}")
         else:
             media += len(res["urls"])
             with out_p.open("a", encoding="utf-8") as f:
                 for u in res["urls"]:
                     f.write(f"{h}\t{u}\n")
             rows_total += len(res["urls"])
-            log(f"[{i}/{len(todo)}] {h}: {len(res['urls'])} رابط · {res['sec']}ث")
+            log(f"[{i}/{len(todo)}] {h}: {len(res['urls'])} رابط · {res['sec']}ث{sz}")
 
         done.add(h)
         state.update({"done": sorted(done), "rows": rows_total, "updated": stamp(),
                       "media": media, "nomedia": nomedia, "failed": len(fails),
-                      "total": len(handles)})
+                      "total": len(handles), "bytes": bytes_total})
         save_state(state_p, state)
+
+        if args.max_mb and bytes_total >= args.max_mb * 1024 * 1024:
+            log(f"\n⏸ وقفت عند حد الداتا ({fmt_size(bytes_total)}). كمّل بعدين بنفس الأمر وهيكمل من مكانه.")
+            stopped = True
+            break
 
         if i % args.batch == 0 or i == len(todo):
             batch_no += 1
@@ -659,6 +740,12 @@ def main(argv=None):
             save_state(state_p, state)
 
         time.sleep(args.delay)
+
+    if stopped and upload and rows_total:
+        data = out_p.read_bytes()
+        ok, sha, err = push_file(token, args.repo, args.remote_path, data,
+                                 f"xscan: وقفة حد داتا — {rows_total} رابط من {len(done)} حساب", args.branch)
+        log(f"   ⬆️ رفع قبل الوقفة: {'كوميت ' + sha if ok else 'فشل: ' + err}")
 
     # ----------------------------------------------------------------- ختام
     rep = {
