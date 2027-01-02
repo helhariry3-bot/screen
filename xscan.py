@@ -33,7 +33,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-VERSION = "xscan 1.3.2 (2027-01-02)"
+VERSION = "xscan 1.3.3 (2027-01-02)"
 MEDIA_HOSTS = ("video.twimg.com", "pbs.twimg.com", "ton.twitter.com")
 HEADER_RE = re.compile(r"^#+\s*(?:قايمة|قائمة|قائمه|list)\s*[:：]?\s*(.+?)\s*$", re.I)
 HANDLE_RE = re.compile(r"^[A-Za-z0-9_.]{1,15}$")
@@ -170,8 +170,6 @@ def load_accounts(args):
             info["source"] = "ملف الحسابات القديم (مفيش ملف قوايم)"
 
     handles = dedup(handles)
-    if args.limit:
-        handles = handles[: args.limit]
     info["count"] = len(handles)
     info["legacy_count"] = len(legacy)
     return handles, info
@@ -711,7 +709,7 @@ def main(argv=None):
     ap.add_argument("--bot-dir", default="~/bot", help="مجلد البوت على التليفون")
     ap.add_argument("--list", action="append", default=[], help="قايمة بالاسم (ممكن تتكرر)")
     ap.add_argument("--active", action="store_true", help="القايمة النشطة بس")
-    ap.add_argument("--limit", type=int, default=0, help="أول كام حساب بس")
+    ap.add_argument("--limit", type=int, default=0, help="أقصى عدد حسابات جديدة في التشغيل الواحد (0 = الكل)")
     ap.add_argument("--preview", type=int, default=0, help="معاينة: كام حساب (مفيش رفع ولا كتابة)")
     ap.add_argument("--range", default="", help="حد اختياري للبوستات (فاضي = كل البوستات)")
     ap.add_argument("--cookies", default="/storage/emulated/0/Download/x.com_cookies.txt")
@@ -862,6 +860,9 @@ def main(argv=None):
     if not todo:
         log("✅ مفيش حاجة تشتغل عليها." + ("" if retry_mode else " (لإعادة من الأول: --reset)"))
         return 0
+    if args.limit and len(todo) > args.limit:
+        log(f"حد الدفعة: هيشتغل على {args.limit} من {len(todo)}، والباقي في تشغيل تاني")
+        todo = todo[: args.limit]
     log(f"المهلة: سقف {args.timeout}ث · خمول {args.idle_timeout}ث")
 
     token = ""
