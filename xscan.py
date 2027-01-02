@@ -176,9 +176,11 @@ def load_accounts(args):
 
 # ------------------------------------------------------------------- gallery-dl
 def find_gd(explicit):
+    """يرجع (المسار أو None، الأماكن اللي دوّر فيها)."""
+    tried = []
     if explicit:
         p = Path(os.path.expanduser(explicit))
-        return str(p) if p.exists() else None
+        return (str(p) if p.exists() else None), [str(p)]
     cands = [shutil.which("gallery-dl")]
     home = Path(os.path.expanduser("~"))
     for rel in ("xvenv/bin/gallery-dl", "bot/xvenv/bin/gallery-dl", "venv/bin/gallery-dl",
@@ -187,9 +189,12 @@ def find_gd(explicit):
     if os.environ.get("PREFIX"):
         cands.append(os.path.join(os.environ["PREFIX"], "bin", "gallery-dl"))
     for c in cands:
-        if c and Path(c).exists() and os.access(c, os.X_OK):
-            return c
-    return None
+        if not c:
+            continue
+        tried.append(c)
+        if Path(c).exists() and os.access(c, os.X_OK):
+            return c, tried
+    return None, tried
 
 
 def parse_urls(stdout):
@@ -464,9 +469,11 @@ def main(argv=None):
         log("❌ مفيش حسابات — مش هبدأ.")
         return 2
 
-    gd = find_gd(args.gallery_dl)
+    gd, tried = find_gd(args.gallery_dl)
     if not gd:
         log("❌ gallery-dl مش موجود. حدد مساره بـ --gallery-dl")
+        log("   دوّرت في: " + " · ".join(tried))
+        log("   اعرف مساره بأمر: which gallery-dl")
         return 2
     log(f"gallery-dl: {gd}")
 
