@@ -33,7 +33,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-VERSION = "xscan 1.2 (2027-01-02)"
+VERSION = "xscan 1.3 (2027-01-02)"
 MEDIA_HOSTS = ("video.twimg.com", "pbs.twimg.com", "ton.twitter.com")
 HEADER_RE = re.compile(r"^#+\s*(?:قايمة|قائمة|قائمه|list)\s*[:：]?\s*(.+?)\s*$", re.I)
 HANDLE_RE = re.compile(r"^[A-Za-z0-9_.]{1,15}$")
@@ -407,7 +407,7 @@ def wifi_state():
     if not exe:
         return None
     try:
-        r = subprocess.run([exe], capture_output=True, text=True, timeout=20)
+        r = subprocess.run([exe], capture_output=True, text=True, timeout=15)
         d = json.loads(r.stdout or "{}")
         stt = (d.get("supplicant_state") or "").upper()
         ssid = d.get("ssid") or ""
@@ -460,6 +460,30 @@ def sig_text(sig):
     return " · ".join(parts)
 
 
+def signal_report(sig):
+    """لوج لكل إشارة: اسمها وحكمها. (ssid بيتطبع للعرض بس — مفيش حكم عليه)"""
+    out = []
+    if sig["routes"]:
+        for r in sig["routes"]:
+            good = r.startswith(("wlan", "wifi", "ap"))
+            out.append(f"   مسار افتراضي: {r} → " + ("واي فاي ✅" if good else "مش دليل على واي فاي (ومش دليل على داتا)"))
+    else:
+        out.append("   مسار افتراضي: مفيش → مش معروف")
+    if sig["operstate"]:
+        name, stt = sig["operstate"]
+        good = stt.lower() == "up"
+        out.append(f"   {name}/operstate: {stt or '?'} → " + ("واي فاي ✅" if good else "مش دليل"))
+    else:
+        out.append("   wlan0/operstate: مش موجود → مش معروف")
+    if sig["termux"]:
+        good = sig["termux"][0] == "wifi"
+        out.append(f"   termux-wifi-connectioninfo: {sig['termux'][1]} → " + ("واي فاي ✅" if good else "مش دليل"))
+    else:
+        out.append("   termux-wifi-connectioninfo: مش متاح أو مفيهاش نتيجة → مش معروف")
+    out.append("   الحكم: " + ("واي فاي ✅" if is_wifi(sig) else "مش معروف — وده مش معناها داتا"))
+    return out
+
+
 def is_wifi(sig):
     """أي إشارة إيجابية كافية — مش لازم كلها تتفق."""
     for i in sig["routes"]:
@@ -501,11 +525,13 @@ def data_guess(state_p, n):
 
 
 def net_gate(args, state_p, n):
-    """بوابة الشبكة: واي فاي → يكمّل · مش متأكد → يسأل بالاستهلاك · مفيش نت → يقف."""
+    """بوابة الشبكة: واي فاي → يكمّل · مش معروف → يسأل بالاستهلاك · مفيش نت → يقف."""
     sig = wifi_signals()
+    for line in signal_report(sig):
+        log(line)
     ev = sig_text(sig)
     if is_wifi(sig):
-        log(f"الشبكة: واي فاي ✅ ({ev})")
+        log("الشبكة: واي فاي ✅")
         return True
     if args.allow_mobile:
         log(f"الشبكة: مش متأكد إنها واي فاي — بكمّل بـ--allow-mobile ({ev})")
