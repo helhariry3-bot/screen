@@ -27,14 +27,16 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 
-VERSION = "xscan 1.1 (2027-01-02)"
+VERSION = "xscan 1.2 (2027-01-02)"
 MEDIA_HOSTS = ("video.twimg.com", "pbs.twimg.com", "ton.twitter.com")
 HEADER_RE = re.compile(r"^#+\s*(?:قايمة|قائمة|قائمه|list)\s*[:：]?\s*(.+?)\s*$", re.I)
+HANDLE_RE = re.compile(r"^[A-Za-z0-9_.]{1,15}$")
 TOKEN_RE = re.compile(r"(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})")
 
 
@@ -227,12 +229,17 @@ def classify(code, err):
         return "forbid"
     if code == 0:
         return None
+    if code == "exec":
+        return "error"
+    if code in ("timeout", "idle"):
+        return "timeout"
     if "timeout" in e or "timed out" in e:
         return "timeout"
     return "error"
 
 
 def run_one(gd, handle, args, measure_dir=None):
+    """أمر واحد لـgallery-dl. الحراسة زمنية: خمول (--idle-timeout) وسقف (--timeout)."""
     url = f"https://x.com/{handle}/timeline"
     cmd = [gd, "-G"]
     if args.range:
@@ -243,15 +250,61 @@ def run_one(gd, handle, args, measure_dir=None):
     if measure_dir:
         cmd.insert(1, "--write-pages")
     t0 = time.time()
+    out_lines, err_lines = [], []
+    last = [time.time()]
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=args.timeout,
-                           cwd=(measure_dir or None))
-    except subprocess.TimeoutExpired:
-        return {"handle": handle, "urls": [], "code": "timeout", "err": "timeout",
-                "sec": round(time.time() - t0, 1), "bytes": 0, "alts": 0}
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             text=True, cwd=(measure_dir or None))
+    except OSError as e:
+        return {"handle": handle, "urls": [], "code": "exec", "err": str(e),
+                "sec": 0.0, "bytes": 0, "alts": 0, "pages": 0}
+
+    def pump(stream, sink):
+        try:
+            for line in stream:
+                sink.append(line)
+                last[0] = time.time()
+        except Exception:
+            pass
+
+    ths = [threading.Thread(target=pump, args=(p.stdout, out_lines), daemon=True),
+           threading.Thread(target=pump, args=(p.stderr, err_lines), daemon=True)]
+    for t in ths:
+        t.start()
+    killed = None
+    seen = 0
+    while p.poll() is None:
+        now = time.time()
+        if measure_dir:
+            try:
+                n = len(list(Path(measure_dir).glob("*")))
+                if n != seen:
+                    seen = n
+                    last[0] = now
+            except OSError:
+                pass
+        if now - last[0] > args.idle_timeout:
+            killed = "idle"
+            p.kill()
+            break
+        if now - t0 > args.timeout:
+            killed = "timeout"
+            p.kill()
+            break
+        time.sleep(0.5)
+    try:
+        p.wait(timeout=10)
+    except Exception:
+        pass
+    for t in ths:
+        t.join(timeout=2)
     sec = round(time.time() - t0, 1)
-    err = (r.stderr or "").strip()
-    urls, alts, other = parse_urls(r.stdout or "")
+    err = "".join(err_lines).strip()
+    if killed == "idle":
+        err = (err + f"\n[watchdog] مفيش أي نشاط {int(args.idle_timeout)}ث — اتقتل").strip()
+    elif killed == "timeout":
+        err = (err + f"\n[watchdog] عدّى السقف {int(args.timeout)}ث — اتقتل").strip()
+    urls, alts, other = parse_urls("".join(out_lines))
     nb = 0
     npages = 0
     if measure_dir:
@@ -261,7 +314,8 @@ def run_one(gd, handle, args, measure_dir=None):
                 nb += f.stat().st_size
             except OSError:
                 pass
-    return {"handle": handle, "urls": urls, "code": r.returncode, "err": err,
+    code = killed if killed else p.returncode
+    return {"handle": handle, "urls": urls, "code": code, "err": err,
             "sec": sec, "bytes": nb, "alts": alts, "other": other, "pages": npages}
 
 
@@ -377,38 +431,104 @@ def gd_config_note():
     return str(p) + (f" — فيه: {', '.join(flags)}" if flags else " — مفيش range/limit")
 
 
-def route_iface():
-    """واجهة الشبكة اللي عليها المسار الافتراضي من /proc/net/route."""
+def wifi_signals():
+    """كل الأدلة المتاحة على الواي فاي — من غير الاعتماد على اسم الشبكة."""
+    sig = {"routes": [], "operstate": None, "termux": None}
     try:
         for line in Path("/proc/net/route").read_text().splitlines()[1:]:
             f = line.split()
             if len(f) > 2 and f[1] == "00000000":
-                return f[0]
+                sig["routes"].append(f[0])
     except Exception:
-        return None
-    return None
+        pass
+    for name in ("wlan0", "wlan1"):
+        p = Path("/sys/class/net") / name / "operstate"
+        if p.exists():
+            sig["operstate"] = (name, read_text_file(p).strip())
+            break
+    sig["termux"] = wifi_state()
+    return sig
 
 
-def net_verdict():
-    """(النوع, الدليل) — wifi / mobile / unknown. الحكم مش بيعتمد على اسم الشبكة."""
-    iface = route_iface()
-    w = wifi_state()
-    bits = []
-    if iface:
-        bits.append(f"route={iface}")
-    if w:
-        bits.append(w[1])
-    ev = " · ".join(bits) or "مفيش أي إشارة"
-    if iface:
-        if iface.startswith(("wlan", "wifi", "ap")):
-            return "wifi", ev
-        if iface.startswith(("rmnet", "ccmni", "pdp", "clat", "v4-", "rmnet_data")):
-            return "mobile", ev
-    if w and w[0] == "wifi":
-        return "wifi", ev
-    if w and w[0] == "mobile":
-        return "mobile", ev
-    return "unknown", ev
+def sig_text(sig):
+    parts = []
+    parts.append("routes=" + (",".join(sig["routes"]) if sig["routes"] else "?"))
+    if sig["operstate"]:
+        parts.append(f"{sig['operstate'][0]}={sig['operstate'][1]}")
+    if sig["termux"]:
+        parts.append(sig["termux"][1])
+    return " · ".join(parts)
+
+
+def is_wifi(sig):
+    """أي إشارة إيجابية كافية — مش لازم كلها تتفق."""
+    for i in sig["routes"]:
+        if i.startswith(("wlan", "wifi", "ap")):
+            return True
+    if sig["operstate"] and sig["operstate"][1].lower() == "up":
+        return True
+    if sig["termux"] and sig["termux"][0] == "wifi":
+        return True
+    return False
+
+
+def online(timeout=6):
+    """اختبار اتصال حقيقي (طلب صغير جدًا) — مش قراءة حالة واي فاي."""
+    for u in ("https://www.google.com/generate_204", "https://api.github.com/zen"):
+        try:
+            req = urllib.request.Request(u, method="GET")
+            req.add_header("User-Agent", "xscan")
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                r.read(64)
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def data_guess(state_p, n):
+    """تقدير داتا من قياس التشغيل السابق لو موجود، وإلا ١ ميجا للحساب."""
+    avg = 1024 * 1024
+    try:
+        d = json.loads(Path(state_p).read_text(encoding="utf-8"))
+        done = len(d.get("done") or [])
+        by = float(d.get("bytes") or 0)
+        if done and by:
+            avg = by / done
+    except Exception:
+        pass
+    return f"~{fmt_size(avg * max(n, 1))}" + (f" (بمتوسط {fmt_size(avg)} للحساب)" if avg > 0 else "")
+
+
+def net_gate(args, state_p, n):
+    """بوابة الشبكة: واي فاي → يكمّل · مش متأكد → يسأل بالاستهلاك · مفيش نت → يقف."""
+    sig = wifi_signals()
+    ev = sig_text(sig)
+    if is_wifi(sig):
+        log(f"الشبكة: واي فاي ✅ ({ev})")
+        return True
+    if args.allow_mobile:
+        log(f"الشبكة: مش متأكد إنها واي فاي — بكمّل بـ--allow-mobile ({ev})")
+        return True
+    if not online():
+        log(f"❌ مفيش اتصال بالنت أصلًا — مش هبدأ. ({ev})")
+        return False
+    guess = data_guess(state_p, n)
+    msg = (f"⚠️ مش متأكد إنك على واي فاي ({ev})\n"
+           f"   المتوقع {guess} لـ{n} حساب.\n"
+           f"   أكمل على النت الحالي؟ [y/N] ")
+    if sys.stdin.isatty():
+        try:
+            ans = input(msg)
+        except EOFError:
+            ans = ""
+        if ans.strip().lower() not in ("y", "yes", "نعم", "ايوة", "أيوه"):
+            log("وقفت. (لو متأكد إنك على واي فاي: --allow-mobile)")
+            return False
+        log("بكمّل.")
+        return True
+    log(f"⚠️ مش متأكد من الواي فاي — بكمّل (مفيش حد أرد عليه). المتوقع {guess}. ({ev})")
+    return True
 
 
 # --------------------------------------------------------------------- ملفاتنا
@@ -430,6 +550,34 @@ def load_state(p):
     except Exception:
         pass
     return {"done": [], "rows": 0, "started": stamp()}
+
+
+def read_failed(p):
+    """قائمة الفاشلين: سطر = handle\tkind\terr."""
+    out = []
+    for line in read_text_file(p).splitlines():
+        parts = line.split("\t")
+        h = norm_handle(parts[0]) if parts and parts[0] else ""
+        if not h or not HANDLE_RE.match(h):
+            continue
+        kind = parts[1] if len(parts) > 1 else ""
+        err = parts[2] if len(parts) > 2 else ""
+        out.append((h, kind, err))
+    return out
+
+
+def accounts_in_file(p):
+    """أسماء الحسابات اللي ليها صفوف في ملف الروابط."""
+    seen = set()
+    try:
+        with p.open(encoding="utf-8", errors="replace") as f:
+            for line in f:
+                h = line.split("\t", 1)[0].strip()
+                if h:
+                    seen.add(h)
+    except OSError:
+        pass
+    return seen
 
 
 def save_state(p, state):
@@ -522,8 +670,10 @@ def main(argv=None):
     ap.add_argument("--branch", default="main")
     ap.add_argument("--batch", type=int, default=50, help="كل كام حساب يرفع دفعة")
     ap.add_argument("--delay", type=float, default=3.0, help="ثواني بين الحسابات")
-    ap.add_argument("--timeout", type=int, default=120, help="مهلة الحساب الواحد")
+    ap.add_argument("--timeout", type=int, default=3600, help="سقف الحساب الواحد بالثواني")
+    ap.add_argument("--idle-timeout", type=int, default=1200, help="يقتل gallery-dl لو مفيش أي نشاط بالمدة دي")
     ap.add_argument("--retries", type=int, default=2)
+    ap.add_argument("--retry-failed", action="store_true", help="يعيد الفاشلين اللي في xscan_failed.txt بس")
     ap.add_argument("--backoff", default="60,180,300", help="انتظار 429 بالثواني")
     ap.add_argument("--token-file", default="", help="ملف فيه توكن جيت هاب")
     ap.add_argument("--sleep-request", default="1.0", help="ثواني بين طلبات gallery-dl جوّا الحساب (فاضي = افتراضي الأداة)")
@@ -574,18 +724,7 @@ def main(argv=None):
         return 2
     log(f"الكوكيز: {cookies} ({cookies.stat().st_size} بايت)")
 
-    kind_net, ev = net_verdict()
-    if kind_net == "wifi":
-        log(f"الشبكة: واي فاي ✅ ({ev})")
-    elif args.allow_mobile:
-        log(f"الشبكة: {kind_net} — بكمّل لأنك دست --allow-mobile ({ev})")
-    elif kind_net == "mobile":
-        log(f"❌ الشبكة داتا موبايل — مش هبدأ. ({ev})")
-        log("   لو مصر: --allow-mobile")
-        return 2
-    else:
-        log(f"❌ مش قادر أتأكد إنك على واي فاي — مش هبدأ على العمياني. ({ev})")
-        log("   لو متأكد إنك على واي فاي: --allow-mobile")
+    if not net_gate(args, state_p, len(handles)):
         return 2
 
     backoff = [float(x) for x in str(args.backoff).split(",") if x.strip()]
@@ -649,10 +788,19 @@ def main(argv=None):
             shutil.move(str(out_p), str(bak))
             log(f"↩️ الملف القديم اتحفظ في {bak}")
     todo = [h for h in handles if h not in done]
-    log(f"متبقي: {len(todo)} من {len(handles)} (خلص قبل كده: {len(done)})")
+    retry_mode = bool(args.retry_failed)
+    if retry_mode:
+        fh = [r[0] for r in read_failed(failed_p)]
+        have = accounts_in_file(out_p)
+        todo = [h for h in fh if h not in have]
+        log(f"إعادة الفاشلين: {len(todo)} من {len(fh)} في {failed_p}"
+            + (f" (سايب {len(fh) - len(todo)} عندهم صفوف خلاص)" if len(fh) > len(todo) else ""))
+    else:
+        log(f"متبقي: {len(todo)} من {len(handles)} (خلص قبل كده: {len(done)})")
     if not todo:
-        log("✅ كله خلص قبل كده. (لإعادة التشغيل من الأول: --reset)")
+        log("✅ مفيش حاجة تشتغل عليها." + ("" if retry_mode else " (لإعادة من الأول: --reset)"))
         return 0
+    log(f"المهلة: سقف {args.timeout}ث · خمول {args.idle_timeout}ث")
 
     token = ""
     upload = not args.no_upload
@@ -678,8 +826,10 @@ def main(argv=None):
     fails = []
     pushed = 0
     push_errs = 0
-    bytes_total = 0
+    bytes_total = int(state.get("bytes") or 0)
+    bytes_run = 0
     stopped = False
+    succeeded = set()
     t_start = time.time()
     batch_no = 0
 
@@ -690,6 +840,7 @@ def main(argv=None):
         res, kind = scan_account(gd, h, args, backoff, measure_dir=mdir)
         if mdir:
             shutil.rmtree(mdir, ignore_errors=True)
+        bytes_run += res["bytes"]
         bytes_total += res["bytes"]
         if kind == "auth":
             log(f"\n❌ الكوكيز مرفوضة (AuthRequired) عند {h} — وقفت.")
@@ -700,11 +851,13 @@ def main(argv=None):
             log(f"   ⚠️ {kind} عند {h} بس فيه {len(res['urls'])} رابط — باخدهم")
             kind = None
         sz = (f" · {res.get('pages', 0)} صفحة" if res.get("pages") else "") + (f" · {fmt_size(res['bytes'])}" if res["bytes"] else "")
+        ok_acc = False
         if kind:
             fails.append({"handle": h, "kind": kind, "err": res["err"][:300]})
             log(f"[{i}/{len(todo)}] {h}: ❌ {kind}{sz}")
         elif not res["urls"]:
             nomedia += 1
+            ok_acc = True
             log(f"[{i}/{len(todo)}] {h}: مفيش ميديا · {res['sec']}ث{sz}")
         else:
             media += len(res["urls"])
@@ -712,16 +865,19 @@ def main(argv=None):
                 for u in res["urls"]:
                     f.write(f"{h}\t{u}\n")
             rows_total += len(res["urls"])
+            ok_acc = True
             log(f"[{i}/{len(todo)}] {h}: {len(res['urls'])} رابط · {res['sec']}ث{sz}")
 
-        done.add(h)
+        if ok_acc:
+            done.add(h)
+            succeeded.add(h)
         state.update({"done": sorted(done), "rows": rows_total, "updated": stamp(),
                       "media": media, "nomedia": nomedia, "failed": len(fails),
                       "total": len(handles), "bytes": bytes_total})
         save_state(state_p, state)
 
-        if args.max_mb and bytes_total >= args.max_mb * 1024 * 1024:
-            log(f"\n⏸ وقفت عند حد الداتا ({fmt_size(bytes_total)}). كمّل بعدين بنفس الأمر وهيكمل من مكانه.")
+        if args.max_mb and bytes_run >= args.max_mb * 1024 * 1024:
+            log(f"\n⏸ وقفت عند حد الداتا ({fmt_size(bytes_run)} في التشغيل ده). كمّل بعدين بنفس الأمر وهيكمل من مكانه.")
             stopped = True
             break
 
@@ -767,9 +923,25 @@ def main(argv=None):
     }
     report_p.parent.mkdir(parents=True, exist_ok=True)
     report_p.write_text(json.dumps(rep, ensure_ascii=False, indent=1), encoding="utf-8")
-    if fails:
-        failed_p.write_text("\n".join(f"{f['handle']}\t{f['kind']}\t{f['err']}" for f in fails) + "\n",
-                            encoding="utf-8")
+
+    # قائمة الفاشلين: دمج مع اللي قبلها، ونشيل اللي نجح
+    old = {} if retry_mode else {h: (h, k, e) for h, k, e in read_failed(failed_p)}
+    if retry_mode:
+        have = accounts_in_file(out_p)
+        for h, k, e in read_failed(failed_p):
+            if h in have:
+                continue
+            old[h] = (h, k, e)
+    for f in fails:
+        err1 = str(f["err"]).replace("\n", " ").replace("\t", " ").strip()
+        old[f["handle"]] = (f["handle"], f["kind"], err1)
+    for h in succeeded:
+        old.pop(h, None)
+    if old:
+        failed_p.write_text("\n".join("\t".join(r) for r in old.values()) + "\n", encoding="utf-8")
+    elif failed_p.exists():
+        backup_once(failed_p)
+        failed_p.write_text("", encoding="utf-8")
     if upload:
         ok, sha, err = push_file(token, args.repo, args.remote_report,
                                  json.dumps(rep, ensure_ascii=False, indent=1).encode("utf-8"),
@@ -782,7 +954,8 @@ def main(argv=None):
     log(f"التقرير: {report_p}")
     log(f"الوقت: {fmt_sec(time.time() - t_start)}")
     if fails:
-        log(f"الفاشلين في: {failed_p} — شغّل نفس الأمر تاني وهيعيدهم بس.")
+        log(f"الفاشلين ({len(fails)}) مش متسجلين «خلصوا» — في: {failed_p}")
+        log("لإعادتهم بس: python3 ~/xscan.py --retry-failed")
     return 0 if not fails else 1
 
 
