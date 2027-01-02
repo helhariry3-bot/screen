@@ -259,20 +259,49 @@ def run_one(gd, handle, args, measure_dir=None):
 
 
 # ----------------------------------------------------------------------- جيت هاب
+TOKEN_FILES = (
+    "bot/.gh_copy.json",
+    "bot/state/.gh_copy.json",
+    "bot/state/gh_copy.json",
+    "telegram-image-bot/.gh_copy.json",
+    "telegram-image-bot/state/.gh_copy.json",
+    "telegram-image-bot/state/gh_copy.json",
+    ".gh_copy.json",
+    "bot/.gh.json",
+    "bot/.github_token",
+    ".gh_token",
+)
+EXTRA_TOKEN_FILES = ("/storage/emulated/0/telegram-image-bot/.gh_copy.json",)
+
+
 def find_token(args):
+    """نفس ملفات التوكن اللي xfix.py بيقراها — نفس التوكن بتاع البوت."""
     if args.token_file:
         p = Path(os.path.expanduser(args.token_file))
         return read_text_file(p).strip()
     if os.environ.get("GH_TOKEN"):
         return os.environ["GH_TOKEN"].strip()
     home = Path(os.path.expanduser("~"))
-    for rel in ("bot/.gh_copy.json", "bot/.ghcopy.json", "bot/.gh.json",
-                "bot/state/gh_copy.json", "bot/.github_token", ".gh_token"):
-        p = home / rel
-        if p.exists():
-            m = TOKEN_RE.search(read_text_file(p))
-            if m:
-                return m.group(1)
+    cands = [str(home / rel) for rel in TOKEN_FILES] + list(EXTRA_TOKEN_FILES)
+    for cp in cands:
+        p = Path(cp)
+        if not p.exists():
+            continue
+        txt = read_text_file(p)
+        if not txt:
+            continue
+        try:
+            d = json.loads(txt)
+            if isinstance(d, dict):
+                for k in ("token", "gh_token", "github_token", "pat"):
+                    v = str(d.get(k) or "").strip()
+                    if v:
+                        return v
+        except Exception:
+            pass
+        m = TOKEN_RE.search(txt)
+        if m:
+            return m.group(1)
     return ""
 
 
