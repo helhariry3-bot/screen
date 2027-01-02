@@ -8,7 +8,8 @@
 - بيسرد كل حساب: gallery-dl -G --range 1-3 --cookies <cookies> https://x.com/<account>/timeline
 - بياخد السطور اللي بتبدأ بـ http، وبيسيب اللي بتبدأ بـ | (نسخ بأحجام تانية)
 - بيكتب سطر لكل ميديا: <account>\t<url>
-- بيرفع الملف على جيت هاب على دفعات
+- بيرفع ملف الروابط والتقرير على ريبو البيانات الخاص (helhariry3-bot/tg-copy) على دفعات
+- السكريبت نفسه كود، مكانه الريبو العام helhariry3-bot/screen
 - مفيش حذف نهائي: .bak قبل أي كتابة، وحالة بتتسجل عشان يكمل من مكانه
 
 الاستخدام:
@@ -434,7 +435,7 @@ def main(argv=None):
     ap.add_argument("--state", default="~/xmedia/xscan_state.json")
     ap.add_argument("--failed", default="~/xmedia/xscan_failed.txt")
     ap.add_argument("--report", default="~/xmedia/xscan_report.json")
-    ap.add_argument("--repo", default="helhariry3-bot/screen")
+    ap.add_argument("--repo", default="helhariry3-bot/tg-copy", help="ريبو البيانات (خاص)")
     ap.add_argument("--remote-path", default="data/x_media_links.tsv")
     ap.add_argument("--remote-report", default="data/x_media_report.json")
     ap.add_argument("--branch", default="main")
